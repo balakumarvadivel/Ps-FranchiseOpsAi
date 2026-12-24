@@ -5,11 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.core.deps import get_current_user
 from app.core.security import hash_password, verify_password, create_access_token, hash_reset_token
 from app.core.rate_limit import login_rate_limit, register_rate_limit, forgot_password_rate_limit
 from app.database import get_db
-from app.models.user import User, Role, Region
+from app.models.user import User, Role, Region, Outlet
 from app.schemas.auth import (
     RegisterRequest, LoginRequest, ForgotPasswordRequest, ResetPasswordRequest,
     TokenResponse, UserOut,
@@ -36,8 +37,19 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     if not role:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown role '{payload.role}'")
 
-    if payload.role == "outlet_manager" and not payload.outlet_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "outlet_id is required for outlet_manager role")
+    if payload.role == "admin":
+        existing_admin = db.query(User).join(Role).filter(Role.name == "admin").first()
+        if existing_admin:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Admin accounts cannot be self-registered once an admin exists. Ask an admin to promote your account.",
+            )
+
+    if payload.role == "outlet_manager":
+        if not payload.outlet_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "outlet_id is required for outlet_manager role")
+        if not db.query(Outlet).filter(Outlet.id == payload.outlet_id).first():
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Outlet {payload.outlet_id} does not exist")
 
     if payload.role == "regional_manager":
         if not payload.region:
@@ -105,15 +117,16 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
     user.reset_token_expires = datetime.now(timezone.utc) + timedelta(minutes=30)
     db.commit()
 
-    emailed = send_password_reset_email(user.email, raw_token)
+    emailed = send_password_reset_email(user.email, raw_token, frontend_url=settings.FRONTEND_URL)
     if emailed:
         # Real email was sent — never leak the token in the API response too.
         return generic_response
 
-    # SMTP isn't configured in this environment — fall back to returning the
-    # raw token directly so the flow is still testable end-to-end without a
-    # mail account. Clearly marked as a dev-only shortcut, not something to
-    # ship with SMTP unconfigured in a real deployment.
+    if settings.is_production:
+        return generic_response
+
+    # SMTP isn't configured in this dev/test environment — fall back to returning
+    # the raw token directly so the flow is still testable end-to-end.
     return {**generic_response, "dev_reset_token": raw_token}
 
 
@@ -121,7 +134,10 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     token_hash = hash_reset_token(payload.token)
     user = db.query(User).filter(User.reset_token_hash == token_hash).first()
-    if not user or not user.reset_token_expires or user.reset_token_expires < datetime.now(timezone.utc):
+    expires = user.reset_token_expires if user else None
+    if expires and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if not user or not expires or expires < datetime.now(timezone.utc):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired reset token")
 
     user.hashed_password = hash_password(payload.new_password)

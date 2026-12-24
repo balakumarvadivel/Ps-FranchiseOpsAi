@@ -49,5 +49,18 @@ def test_different_ips_have_independent_limits():
 
 def test_window_expiry_resets_the_limit():
     req = _FakeRequest("5.5.5.5")
-    _attempts["5.5.5.5"] = [time.time() - 100]  # old attempt, outside a 60s window
+    _attempts["5.5.5.5:default"] = [time.time() - 100]  # old attempt, outside a 60s window
     rate_limit(req, max_attempts=1, window_seconds=60)  # should not raise — old attempt expired
+
+
+def test_different_buckets_are_independent():
+    req = _FakeRequest("6.6.6.6")
+    for _ in range(3):
+        rate_limit(req, max_attempts=3, window_seconds=300, bucket="forgot_password")
+    # Login bucket should still allow attempts from the same IP and not clear forgot_password history.
+    rate_limit(req, max_attempts=10, window_seconds=60, bucket="login")
+    try:
+        rate_limit(req, max_attempts=3, window_seconds=300, bucket="forgot_password")
+        assert False, "forgot_password bucket should still be exhausted"
+    except HTTPException as e:
+        assert e.status_code == 429

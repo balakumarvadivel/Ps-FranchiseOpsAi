@@ -1,42 +1,148 @@
-import { useQuery } from "@tanstack/react-query";
-import { RefreshCw, Megaphone, TrendingUp, TrendingDown, Users, Wallet } from "lucide-react";
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw, Megaphone, TrendingUp, TrendingDown, Users, Wallet, Plus } from "lucide-react";
+import {
+  PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip,
+} from "recharts";
 
 import { PageHeader } from "../../components/common/PageHeader";
 import { KPICard } from "../../components/common/KPICard";
 import { GlassCard } from "../../components/common/GlassCard";
 import { DataTable } from "../../components/common/DataTable";
+import { ChartTooltip } from "../../components/charts/ChartTooltip";
 import { CardSkeleton, ErrorState, EmptyState } from "../../components/common/States";
 
 import { marketingService } from "../../services/staffMarketingAuditService";
+import { outletService } from "../../services/outletService";
+import { useAuth } from "../../context/AuthContext";
+import { useToast } from "../../context/ToastContext";
 import { compactCurrency } from "../../utils/formatters";
 
 const SEGMENT_COLORS = { VIP: "#8b5cf6", Regular: "#3b82f6", New: "#10b981", "At-risk": "#f43f5e", Occasional: "#94a3b8" };
 
 export default function MarketingAgent() {
+  const { user } = useAuth();
+  const canCreate = ["admin", "regional_manager"].includes(user?.role);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({
+    name: "", channel: "social", campaign_type: "promotional", outlet_id: "",
+    start_date: "", end_date: "", budget: "", ad_cost: "0",
+  });
+
   const campaignsQ = useQuery({ queryKey: ["marketing", "campaigns"], queryFn: () => marketingService.listCampaigns() });
   const bestWorstQ = useQuery({ queryKey: ["marketing", "best-worst"], queryFn: () => marketingService.bestWorst() });
   const segmentsQ = useQuery({ queryKey: ["marketing", "segments"], queryFn: () => marketingService.segments() });
   const budgetQ = useQuery({ queryKey: ["marketing", "budget-optimization"], queryFn: marketingService.budgetOptimization, retry: false });
+  const outletsQ = useQuery({ queryKey: ["outlets", "list"], queryFn: () => outletService.list(), enabled: canCreate });
+
+  const createMutation = useMutation({
+    mutationFn: () => marketingService.createCampaign({
+      name: form.name,
+      channel: form.channel,
+      campaign_type: form.campaign_type,
+      outlet_id: form.outlet_id ? Number(form.outlet_id) : null,
+      start_date: form.start_date,
+      end_date: form.end_date || null,
+      budget: Number(form.budget),
+      ad_cost: Number(form.ad_cost || 0),
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["marketing"] });
+      toast.success("Campaign created.");
+      setShowForm(false);
+      setForm({ name: "", channel: "social", campaign_type: "promotional", outlet_id: "", start_date: "", end_date: "", budget: "", ad_cost: "0" });
+    },
+  });
 
   const campaigns = campaignsQ.data || [];
   const totalBudget = campaigns.reduce((s, c) => s + c.budget, 0);
   const totalRevenue = campaigns.reduce((s, c) => s + c.revenue_generated, 0);
   const avgRoi = campaigns.length ? (campaigns.reduce((s, c) => s + c.roi_percent, 0) / campaigns.length).toFixed(1) : 0;
 
+  const channelMap = {};
+  campaigns.forEach((c) => {
+    if (!channelMap[c.channel]) channelMap[c.channel] = { channel: c.channel, budget: 0, revenue: 0, count: 0, roiSum: 0 };
+    channelMap[c.channel].budget += c.budget;
+    channelMap[c.channel].revenue += c.revenue_generated;
+    channelMap[c.channel].roiSum += c.roi_percent;
+    channelMap[c.channel].count += 1;
+  });
+  const channelData = Object.values(channelMap).map((ch) => ({
+    channel: ch.channel,
+    revenue: Math.round(ch.revenue),
+    budget: Math.round(ch.budget),
+    avg_roi: Number((ch.roiSum / ch.count).toFixed(1)),
+  }));
+
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="AI AGENT · MARKETING"
         title="Marketing Agent"
-        subtitle="Track campaign ROI, segment customers, and get AI-driven budget optimization recommendations."
+        subtitle="Track campaign ROI, compare channels, segment customers, and get AI-driven budget optimization recommendations."
         actions={
-          <button onClick={() => { campaignsQ.refetch(); bestWorstQ.refetch(); segmentsQ.refetch(); }}
-            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60">
-            <RefreshCw size={15} />
-          </button>
+          <>
+            {canCreate && (
+              <button
+                onClick={() => setShowForm((s) => !s)}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-purple-600 shadow-md shadow-blue-500/25"
+              >
+                <Plus size={15} /> New Campaign
+              </button>
+            )}
+            <button
+              onClick={() => queryClient.invalidateQueries({ queryKey: ["marketing"] })}
+              aria-label="Refresh marketing"
+              className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <RefreshCw size={15} />
+            </button>
+          </>
         }
       />
+
+      {canCreate && showForm && (
+        <GlassCard className="p-5">
+          <h2 className="font-semibold text-slate-900 dark:text-white mb-4">Create Campaign</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+            <input placeholder="Campaign name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 sm:col-span-2" />
+            <select value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2">
+              <option value="social">Social</option>
+              <option value="email">Email</option>
+              <option value="in-store">In-store</option>
+              <option value="print">Print</option>
+            </select>
+            <select value={form.campaign_type} onChange={(e) => setForm({ ...form, campaign_type: e.target.value })}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2">
+              <option value="promotional">Promotional</option>
+              <option value="seasonal">Seasonal</option>
+              <option value="loyalty">Loyalty</option>
+              <option value="launch">Launch</option>
+            </select>
+            <select value={form.outlet_id} onChange={(e) => setForm({ ...form, outlet_id: e.target.value })}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2">
+              {user?.role === "admin" && <option value="">Network-wide</option>}
+              {(outletsQ.data || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+            <input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2" />
+            <input type="number" min={1} placeholder="Budget (₹)" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2" />
+            <button
+              onClick={() => createMutation.mutate()}
+              disabled={!form.name || !form.start_date || !form.budget || createMutation.isPending}
+              className="text-xs font-medium py-2 rounded-lg text-white bg-gradient-to-r from-blue-600 to-purple-600 disabled:opacity-50"
+            >
+              {createMutation.isPending ? "Creating..." : "Create Campaign"}
+            </button>
+          </div>
+        </GlassCard>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <KPICard label="Total Campaign Budget" value={compactCurrency(totalBudget)} icon={Wallet} color="#3b82f6" trend="live" />
@@ -103,6 +209,23 @@ export default function MarketingAgent() {
           )}
         </GlassCard>
       </div>
+
+      {channelData.length > 0 && (
+        <GlassCard className="p-5">
+          <h2 className="font-semibold text-slate-900 dark:text-white mb-1">Channel Comparison</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">Budget vs revenue generated across marketing channels</p>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={channelData} margin={{ left: -10, right: 10 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-slate-200 dark:text-slate-800" vertical={false} />
+              <XAxis dataKey="channel" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} tickFormatter={(v) => compactCurrency(v)} width={60} />
+              <Tooltip content={<ChartTooltip prefix="₹" />} />
+              <Bar dataKey="budget" name="Budget" fill="#94a3b8" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="revenue" name="Revenue" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </GlassCard>
+      )}
 
       <GlassCard className="p-5">
         <h2 className="font-semibold text-slate-900 dark:text-white mb-1">Campaign Dashboard</h2>

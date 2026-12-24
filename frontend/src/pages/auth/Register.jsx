@@ -67,7 +67,7 @@ export default function Register() {
               className="w-full px-3 py-2.5 text-sm rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-transparent focus:border-blue-400 focus:outline-none">
               <option value="outlet_manager">Outlet Manager</option>
               <option value="regional_manager">Regional Manager</option>
-              <option value="admin">Admin</option>
+              <option value="admin">Admin (first account only)</option>
             </select>
           </div>
           {form.role === "outlet_manager" && (

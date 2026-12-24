@@ -11,6 +11,7 @@ from app.models.user import User
 from app.models.sales import Sale
 from app.models.inventory import Product
 from app.schemas.sales import SaleCreate, SaleOut, SalesTrendPoint
+from app.agents.hooks import emit_business_event
 
 router = APIRouter(prefix="/api/v1/sales", tags=["Sales"])
 
@@ -42,6 +43,11 @@ def record_sale(payload: SaleCreate, db: Session = Depends(get_db), current_user
     db.add(sale)
     db.commit()
     db.refresh(sale)
+    emit_business_event(
+        db, "sale.recorded", source="sales", outlet_id=sale.outlet_id,
+        payload={"sale_id": sale.id, "product_id": sale.product_id, "quantity": sale.quantity, "total_amount": float(sale.total_amount)},
+        severity="low",
+    )
     return sale
 
 
@@ -66,7 +72,7 @@ def list_sales(
     if date_from:
         query = query.filter(Sale.sale_date >= date_from)
     if date_to:
-        query = query.filter(Sale.sale_date <= date_to)
+        query = query.filter(Sale.sale_date < (date_to + timedelta(days=1)))
 
     return (
         query.order_by(Sale.sale_date.desc())
@@ -107,7 +113,7 @@ def sales_trend(
     ).filter(Sale.sale_date >= since)
 
     if date_to:
-        query = query.filter(Sale.sale_date <= date_to)
+        query = query.filter(Sale.sale_date < (date_to + timedelta(days=1)))
     if allowed is not None:
         query = query.filter(Sale.outlet_id.in_(allowed))
     if outlet_id:

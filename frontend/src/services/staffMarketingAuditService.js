@@ -6,6 +6,8 @@ export const staffService = {
   createEmployee: (payload) => api.post("/staff/employees", payload).then((r) => r.data),
   markAttendance: (payload) => api.post("/staff/attendance", payload).then((r) => r.data),
   scheduleShift: (payload) => api.post("/staff/shifts", payload).then((r) => r.data),
+  updateShiftStatus: (id, statusValue) =>
+    api.put(`/staff/shifts/${id}/status`, null, { params: { status_value: statusValue } }).then((r) => r.data),
   listShifts: (params = {}) => api.get("/staff/shifts", { params }).then((r) => r.data),
   recordPayroll: (payload) => api.post("/staff/payroll", payload).then((r) => r.data),
   listPayroll: (params = {}) => api.get("/staff/payroll", { params }).then((r) => r.data),
@@ -45,6 +47,7 @@ export const auditService = {
   risk: (auditId) => api.get(`/audits/${auditId}/risk`).then((r) => r.data),
   riskOverview: () => api.get("/audits/risk/overview").then((r) => r.data),
   complianceTrend: () => api.get("/audits/compliance/trend").then((r) => r.data),
+  complianceAnomalies: () => api.get("/audits/compliance/anomalies").then((r) => r.data),
   submitEvidence: (payload) => api.post("/audits/evidence", payload).then((r) => r.data),
   evidenceFor: (auditId) => api.get(`/audits/${auditId}/evidence`).then((r) => r.data),
   verifyEvidence: (evidenceId, payload) => api.put(`/audits/evidence/${evidenceId}/verify`, payload).then((r) => r.data),

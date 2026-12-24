@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="fo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#9333ea" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#fo-grad)" />
+  <path
+    d="M32 14l4.1 11.9L48 30l-11.9 4.1L32 46l-4.1-11.9L16 30l11.9-4.1L32 14z"
+    fill="#ffffff"
+  />
+  <circle cx="46" cy="18" r="3" fill="#ffffff" fill-opacity="0.9" />
+</svg>

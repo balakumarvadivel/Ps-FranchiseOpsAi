@@ -74,7 +74,7 @@ export default function Login() {
         </form>
 
         <p className="text-xs text-slate-500 dark:text-slate-400 text-center mt-6">
-          Don't have an account? <Link to="/register" className="text-blue-600 dark:text-blue-400 font-medium hover:underline">Register</Link>
+          Don&apos;t have an account? <Link to="/register" className="text-blue-600 dark:text-blue-400 font-medium hover:underline">Register</Link>
         </p>
       </motion.div>
     </div>

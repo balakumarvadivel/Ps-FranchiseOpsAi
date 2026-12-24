@@ -1,7 +1,13 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.database import get_db
 from app.middleware.logging import RequestLoggingMiddleware
 from app.middleware.error_handler import register_exception_handlers
 
@@ -11,9 +17,28 @@ import app.models  # noqa: F401
 from app.routers import (
     auth, outlets, sales, inventory, ai_insights,
     staff, marketing, audit, alerts, recommendations, reports, data_validation,
-    users, search, permissions,
+    users, search, permissions, agents, audit_trail, workflows, approvals, actions,
 )
-from app.services.scheduler import start_scheduler, stop_scheduler
+from app.services.realtime import broker
+from app.services.scheduler import get_scheduler_status, start_scheduler, stop_scheduler
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    broker.configure(
+        mode=settings.REALTIME_BROKER_MODE,
+        redis_url=settings.REDIS_URL,
+        channel=settings.REDIS_CHANNEL,
+    )
+    if settings.ENV != "test":
+        broker.start()
+        start_scheduler()
+    try:
+        yield
+    finally:
+        stop_scheduler()
+        broker.stop()
+
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -21,6 +46,7 @@ app = FastAPI(
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # --- Middleware -------------------------------------------------------
@@ -30,7 +56,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=["Content-Disposition", "X-Total-Count", "X-Page", "X-Page-Size"],
 )
 app.add_middleware(RequestLoggingMiddleware)
 register_exception_handlers(app)
@@ -51,6 +77,11 @@ app.include_router(data_validation.router)
 app.include_router(users.router)
 app.include_router(search.router)
 app.include_router(permissions.router)
+app.include_router(agents.router)
+app.include_router(audit_trail.router)
+app.include_router(workflows.router)
+app.include_router(approvals.router)
+app.include_router(actions.router)
 
 
 @app.get("/", tags=["Health"])
@@ -63,12 +94,24 @@ def health_check():
     return {"status": "healthy"}
 
 
-@app.on_event("startup")
-def on_startup():
-    if settings.ENV != "test":
-        start_scheduler()
+@app.get("/ready", tags=["Health"])
+def readiness_check(db: Session = Depends(get_db)):
+    """
+    Production readiness probe: verifies real DB connectivity (`SELECT 1`),
+    scheduler telemetry, and realtime broker health without exposing secrets.
+    """
+    db_ok = False
+    db_err = None
+    try:
+        db.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception as exc:
+        db_err = type(exc).__name__
 
-
-@app.on_event("shutdown")
-def on_shutdown():
-    stop_scheduler()
+    payload = {
+        "status": "ready" if db_ok else "not_ready",
+        "database": {"connected": db_ok, **({"error": db_err} if db_err else {})},
+        "scheduler": get_scheduler_status(),
+        "realtime": broker.status() if hasattr(broker, "status") else {"active_connections": broker.active_count()},
+    }
+    return JSONResponse(status_code=200 if db_ok else 503, content=payload)

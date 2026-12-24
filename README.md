@@ -18,11 +18,12 @@ Data Validation (CSV/Excel upload + cleaning) · Admin (user/permission
 management) · Search.
 
 **AI layer** is real, explainable statistics — not a black box and not a
-hosted LLM call: linear regression for forecasting, weighted composite
-scoring for health scores, z-score/IQR for anomaly detection, a rule engine
-for recommendations, template-based NLG for executive summaries. Every
-number displayed traces back to an actual computation over the data in
-Postgres, nothing hardcoded.
+hosted LLM call: linear regression with backtest MAE/MAPE for revenue and
+inventory demand forecasting, weighted composite scoring for outlet health
+scores, cross-domain risk predictions and root-cause analysis, z-score/IQR
+for anomaly detection, a rule engine for recommendations, and template-based
+NLG for executive summaries. Every number displayed traces back to an actual
+computation over the database (no hardcoded margins or fabricated metrics).
 
 **Frontend (`frontend/`)** — React + Vite + Tailwind, 10 pages (Dashboard,
 Outlet/Inventory/Staff/Marketing/Audit Agents, Intelligence Engine,
@@ -97,33 +98,33 @@ authorization gaps — not hypothetical ones:
   every relevant query against it.
 - Several endpoints (marketing campaigns, audit findings/risk, report
   generation, recommendation refresh, stock-transfer suggestions, data
-  import) leaked or allowed writes to data outside the caller's authorized
-  scope. All fixed.
-- Password reset tokens are SHA-256 hashed before storage, never stored raw.
-- Auth endpoints are rate-limited against brute force.
+  import, inventory product/supplier catalog, staff payroll) leaked or
+  allowed writes to data outside the caller's authorized scope. All fixed.
+- Anonymous self-registration cannot create additional `admin` accounts
+  once the initial admin exists (`403 Forbidden`).
+- Password reset tokens are SHA-256 hashed before storage, never stored raw,
+  and `dev_reset_token` is suppressed in production (`ENV=production`).
+- Auth endpoints are rate-limited per `(IP, bucket)` against brute force.
+- `SECRET_KEY` is checked at startup in production to block insecure defaults.
 - The regression guard above exists specifically because manual review kept
   finding new instances of the same bug class — it's a structural fix, not
   another one-off patch.
 
-## Honest limitations
+## Known limitations & local setup notes
 
-- **Nothing in this project has been run in a live environment.** This was
-  built in a sandbox with no network access, so `pip install`, `npm
-  install`, a live PostgreSQL connection, an actual `pytest` run, and any
-  real deployment were never possible. Every verification claim in this
-  repo is either static analysis (code compiles, imports resolve, all 94
-  backend routes match all 91 frontend calls, zero scoping-guard
-  violations) or direct execution of the ~45 dependency-free pure functions
-  (AI math, data validation, rate limiter). That is real signal, but it is
-  not the same as "I watched this run." The first real `pip install` or
-  `npm install` may surface a version mismatch or typo that static checks
-  can't catch — if so, the fix is almost always small.
-- Email sending is real (SMTP via `smtplib`) but unconfigured by default —
-  no mail account exists in this sandbox to configure it with. Password
-  reset falls back to returning the token in the API response until you set
-  `SMTP_*` in `.env`.
+- **Local PostgreSQL credentials**: On this machine, PostgreSQL is reachable
+  on `localhost:5432`, but the credentials configured in `backend/.env`
+  returned `password authentication failed for user "postgres"`. Update
+  `DATABASE_URL` in `backend/.env` and run `python seed.py` to seed live data.
+- Email sending is real (SMTP via `smtplib`) but unconfigured by default.
+  Outside production, password reset returns `dev_reset_token` in the API
+  response (and the UI offers a direct link to `/reset-password?token=...`)
+  so the flow can be tested without SMTP.
 - Alembic migrations aren't generated — `schema.sql` is the source of truth
-  and `seed.py` applies it directly.
+  and `seed.py` applies it safely on empty databases (`--reset` recreates).
+- `test_query_scoping_guard.py` covers routers that query `SCOPED_MODELS`
+  directly; endpoints using service helpers or child tables are covered by
+  integration tests.
 - The recommendation-refresh job is manual (`POST /recommendations/refresh`)
   rather than scheduled, since it clears open recommendations first and
   auto-running that could wipe someone's in-progress triage. The alert

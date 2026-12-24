@@ -1,6 +1,5 @@
 import { Sparkles } from "lucide-react";
 import { GlassCard } from "../common/GlassCard";
-import { toneClasses } from "../../utils/formatters";
 
 export function AIInsightCard({ icon: Icon = Sparkles, tone = "info", title, detail, time }) {
   const dotTone = {

@@ -7,6 +7,7 @@ import { GlassCard } from "../../components/common/GlassCard";
 import { CardSkeleton, ErrorState, EmptyState } from "../../components/common/States";
 
 import { reportService } from "../../services/aiService";
+import { outletService } from "../../services/outletService";
 
 const REPORT_TYPES = ["sales", "inventory", "staff", "marketing", "audit", "overall"];
 const FORMATS = [
@@ -18,12 +19,22 @@ const FORMATS = [
 export default function Reports() {
   const [reportType, setReportType] = useState("overall");
   const [format, setFormat] = useState("pdf");
+  const [outletId, setOutletId] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const queryClient = useQueryClient();
 
   const reportsQ = useQuery({ queryKey: ["reports", "list"], queryFn: reportService.list });
+  const outletsQ = useQuery({ queryKey: ["outlets", "list"], queryFn: () => outletService.list() });
 
   const generateMutation = useMutation({
-    mutationFn: () => reportService.generate({ report_type: reportType, format }),
+    mutationFn: () => reportService.generate({
+      report_type: reportType,
+      format,
+      ...(outletId ? { outlet_id: Number(outletId) } : {}),
+      ...(dateFrom ? { date_from: dateFrom } : {}),
+      ...(dateTo ? { date_to: dateTo } : {}),
+    }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["reports", "list"] }),
   });
 
@@ -32,18 +43,39 @@ export default function Reports() {
       <PageHeader
         eyebrow="REPORTING"
         title="Reports"
-        subtitle="Generate and download PDF, Excel, or CSV reports for any domain."
+        subtitle="Generate and download PDF, Excel, or CSV reports for any domain, outlet, or date range."
       />
 
       <GlassCard className="p-5">
         <h2 className="font-semibold text-slate-900 dark:text-white mb-4">Generate a new report</h2>
-        <div className="flex flex-wrap items-end gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
           <div>
             <label className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 block">Report type</label>
             <select value={reportType} onChange={(e) => setReportType(e.target.value)}
-              className="text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 capitalize">
+              className="w-full text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 capitalize">
               {REPORT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 block">Outlet</label>
+            <select value={outletId} onChange={(e) => setOutletId(e.target.value)}
+              className="w-full text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
+              <option value="">All outlets in scope</option>
+              {(outletsQ.data || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 block">From</label>
+            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)}
+              className="w-full text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2" />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 block">To</label>
+            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)}
+              className="w-full text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2" />
           </div>
 
           <div>
@@ -51,7 +83,7 @@ export default function Reports() {
             <div className="flex bg-slate-100 dark:bg-slate-800/60 rounded-lg p-1">
               {FORMATS.map((f) => (
                 <button key={f.value} onClick={() => setFormat(f.value)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+                  className={`flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium transition-all ${
                     format === f.value ? "bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm" : "text-slate-500 dark:text-slate-400"
                   }`}>
                   <f.icon size={12} /> {f.label}
@@ -59,7 +91,9 @@ export default function Reports() {
               ))}
             </div>
           </div>
+        </div>
 
+        <div className="mt-4 flex items-center gap-4">
           <button
             onClick={() => generateMutation.mutate()}
             disabled={generateMutation.isPending}
@@ -67,13 +101,13 @@ export default function Reports() {
           >
             {generateMutation.isPending ? "Generating..." : "Generate Report"}
           </button>
+          {generateMutation.isError && (
+            <p className="text-xs text-rose-500">Couldn&apos;t generate the report — check the backend is reachable.</p>
+          )}
+          {generateMutation.isSuccess && (
+            <p className="text-xs text-emerald-600 dark:text-emerald-400">Report generated — find it in the list below.</p>
+          )}
         </div>
-        {generateMutation.isError && (
-          <p className="text-xs text-rose-500 mt-3">Couldn't generate the report — check the backend is reachable.</p>
-        )}
-        {generateMutation.isSuccess && (
-          <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-3">Report generated — find it in the list below.</p>
-        )}
       </GlassCard>
 
       <GlassCard className="p-5">
@@ -93,7 +127,11 @@ export default function Reports() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-slate-800 dark:text-slate-100 capitalize">{r.report_type} report</p>
-                  <p className="text-[11px] text-slate-400">{r.format.toUpperCase()} · {new Date(r.created_at).toLocaleString("en-IN")}</p>
+                  <p className="text-[11px] text-slate-400">
+                    {r.format.toUpperCase()}
+                    {r.date_from || r.date_to ? ` · ${r.date_from || "start"} → ${r.date_to || "today"}` : ""}
+                    {" · "}{new Date(r.created_at).toLocaleString("en-IN")}
+                  </p>
                 </div>
                 <button
                   onClick={() => reportService.download(r.id, `${r.report_type}_report.${r.format === "excel" ? "xlsx" : r.format}`)}

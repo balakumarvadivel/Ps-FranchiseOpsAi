@@ -5,6 +5,7 @@ psycopg2-binary==2.9.9
 alembic==1.13.2
 pydantic==2.9.2
 pydantic-settings==2.5.2
+email-validator==2.2.0
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 python-multipart==0.0.9
@@ -14,3 +15,5 @@ reportlab==4.2.2
 pytest==8.3.3
 httpx==0.27.2
 apscheduler==3.10.4
+# Optional: required only when REALTIME_BROKER_MODE=redis for multi-worker WS fan-out
+# redis>=5.0.0

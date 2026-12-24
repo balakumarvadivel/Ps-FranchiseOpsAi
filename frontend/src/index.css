@@ -2,10 +2,52 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: light;
+  accent-color: #3b82f6;
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #94a3b8;
+}
+
+html.dark {
+  color-scheme: dark;
+  accent-color: #60a5fa;
+  --scrollbar-track: #0b1120;
+  --scrollbar-thumb: #475569;
+}
+
 html, body, #root {
   height: 100%;
 }
 
+html {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
 * {
   scrollbar-width: thin;
+}
+
+@supports not (scrollbar-color: auto) {
+  html {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+/* Keep dark-mode native inputs/selects readable */
+html.dark select,
+html.dark input,
+html.dark textarea {
+  color-scheme: dark;
 }

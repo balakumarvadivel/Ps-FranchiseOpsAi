@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, MutationCache } from "@tanstack/react
 import { AuthProvider } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider, useToast } from "./context/ToastContext";
+import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { AppRoutes } from "./routes/AppRoutes";
 
 function AppInner() {
@@ -37,7 +38,9 @@ function AppInner() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AppRoutes />
+        <ErrorBoundary>
+          <AppRoutes />
+        </ErrorBoundary>
       </BrowserRouter>
     </QueryClientProvider>
   );

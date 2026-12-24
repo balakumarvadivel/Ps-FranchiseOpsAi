@@ -83,3 +83,30 @@ def linear_regression_forecast(history: List[float], periods_ahead: int) -> dict
         "confidence": round(confidence, 1),
         "growth_percent": round(((forecast[-1] - history[-1]) / history[-1]) * 100, 2) if history[-1] else 0.0,
     }
+
+
+def evaluate_forecast_backtest(history: List[float], holdout: int = 7) -> dict | None:
+    """
+    Holds out the last `holdout` actual points, runs linear_regression_forecast
+    on the preceding history, and returns predicted vs actual plus MAE and MAPE
+    for transparent model accuracy evaluation.
+    """
+    if len(history) < holdout + 5 or holdout < 1:
+        return None
+    train = history[:-holdout]
+    actual = history[-holdout:]
+    pred_result = linear_regression_forecast(train, holdout)
+    predicted = pred_result["forecast"]
+
+    errors = [abs(a - p) for a, p in zip(actual, predicted)]
+    mae = sum(errors) / holdout
+    pct_errors = [abs(a - p) / a for a, p in zip(actual, predicted) if a > 0]
+    mape = (sum(pct_errors) / len(pct_errors) * 100) if pct_errors else None
+
+    return {
+        "holdout_days": holdout,
+        "actual": [round(a, 2) for a in actual],
+        "predicted": predicted,
+        "mae": round(mae, 2),
+        "mape_percent": round(mape, 1) if mape is not None else None,
+    }

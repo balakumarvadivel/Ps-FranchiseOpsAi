@@ -4,3 +4,17 @@ from app.models.sales import Customer, Sale  # noqa: F401
 from app.models.staff import Employee, Shift, Attendance, Payroll, LeaveRequest  # noqa: F401
 from app.models.marketing_audit import MarketingCampaign, Audit, AuditReport, AuditEvidence, AuditApproval  # noqa: F401
 from app.models.ai import AIInsight, Recommendation, Alert, Notification, Report, SettingsModel  # noqa: F401
+from app.models.agents import (  # noqa: F401
+    AgentRecord, AgentEvent, AgentExecution, AgentMessage,
+    AgentCorrelation, ActionWorkflow, IntegrationSource,
+)
+from app.models.governance import RecommendationSource, DecisionAuditLog  # noqa: F401
+from app.models.workflows import (  # noqa: F401
+    WorkflowDefinition, WorkflowStep, WorkflowInstance, WorkflowStepExecution,
+)
+from app.models.approvals import (  # noqa: F401
+    ApprovalPolicy, ApprovalRequest, ApprovalDecision, ApprovalAssignment,
+)
+from app.models.actions import (  # noqa: F401
+    ActionRecord, ActionExecution, ActionExecutionLog, PurchaseOrderDraft,
+)

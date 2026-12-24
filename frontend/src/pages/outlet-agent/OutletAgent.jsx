@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Wand2, GitCompareArrows, Download, Store, TrendingUp, DollarSign, HeartPulse } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Line } from "recharts";
 
@@ -20,6 +21,8 @@ import { compactCurrency } from "../../utils/formatters";
 const PERIODS = ["Daily", "Weekly", "Monthly", "Yearly"];
 
 export default function OutletAgent() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [period, setPeriod] = useState("Monthly");
   const [forecastRange, setForecastRange] = useState("30D");
   const [dateRange, setDateRange] = useState({ from: null, to: null });
@@ -46,6 +49,16 @@ export default function OutletAgent() {
   const best = [...outlets].sort((a, b) => b.revenue - a.revenue)[0];
   const worst = [...outlets].sort((a, b) => a.health_score - b.health_score)[0];
 
+  const scrollToCompare = () => {
+    document.getElementById("outlet-comparison-table")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const refreshAll = () => {
+    queryClient.invalidateQueries({ queryKey: ["outlets"] });
+    queryClient.invalidateQueries({ queryKey: ["sales"] });
+    queryClient.invalidateQueries({ queryKey: ["ai", "forecast"] });
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -54,16 +67,16 @@ export default function OutletAgent() {
         subtitle="Monitor outlet sales, analyze revenue trends, compare franchise locations, and identify underperforming stores."
         actions={
           <>
-            <button className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-purple-600 shadow-md shadow-blue-500/25">
+            <button onClick={() => navigate("/app/intelligence")} className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-purple-600 shadow-md shadow-blue-500/25">
               <Wand2 size={15} /> AI Analysis
             </button>
-            <button className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60">
+            <button onClick={scrollToCompare} className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800">
               <GitCompareArrows size={15} /> Compare Outlets
             </button>
-            <button className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60">
+            <button onClick={() => navigate("/app/reports")} className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800">
               <Download size={15} /> Export
             </button>
-            <button onClick={() => rankingQ.refetch()} className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60">
+            <button onClick={refreshAll} aria-label="Refresh outlets" className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800">
               <RefreshCw size={15} />
             </button>
           </>
@@ -163,22 +176,30 @@ export default function OutletAgent() {
           <ErrorState message="Not enough sales history to forecast yet." />
         ) : (
           <>
-            <div className="flex items-center gap-4 mb-4 text-xs">
+            <div className="flex flex-wrap items-center gap-4 mb-4 text-xs">
+              <span className="px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-500/10 text-purple-600 dark:text-purple-400 font-medium">Forecast (not actuals)</span>
               <span className="text-slate-500 dark:text-slate-400">Confidence: <span className="font-semibold text-slate-800 dark:text-slate-100">{forecastQ.data.confidence}%</span></span>
-              <span className="text-slate-500 dark:text-slate-400">Projected growth: <span className="font-semibold text-emerald-600 dark:text-emerald-400">{forecastQ.data.growth_percent}%</span></span>
+              <span className="text-slate-500 dark:text-slate-400">Projected change: <span className={`font-semibold ${forecastQ.data.growth_percent >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>{forecastQ.data.growth_percent}%</span></span>
+              {forecastQ.data.backtest && (
+                <span className="text-slate-500 dark:text-slate-400">
+                  Backtest ({forecastQ.data.backtest.holdout_days}d): MAE {compactCurrency(forecastQ.data.backtest.mae)}
+                  {forecastQ.data.backtest.mape_percent != null ? ` · MAPE ${forecastQ.data.backtest.mape_percent}%` : ""}
+                </span>
+              )}
             </div>
             <ResponsiveContainer width="100%" height={240}>
-              <AreaChart data={forecastQ.data.forecast.map((v, i) => ({ label: `+${i + 1}`, forecast: v, low: forecastQ.data.low[i], high: forecastQ.data.high[i] }))} margin={{ left: -10, right: 10 }}>
+              <AreaChart data={forecastQ.data.forecast.map((v, i) => ({ label: `+${i + 1}d`, forecast: v, low: forecastQ.data.low[i], high: forecastQ.data.high[i] }))} margin={{ left: -10, right: 10 }}>
                 <defs>
                   <linearGradient id="fcFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.3} /><stop offset="100%" stopColor="#8b5cf6" stopOpacity={0} />
+                    <stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.28} /><stop offset="100%" stopColor="#8b5cf6" stopOpacity={0.04} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" className="text-slate-100 dark:text-slate-800" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-slate-200 dark:text-slate-800" vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} tickFormatter={(v) => compactCurrency(v)} width={60} />
                 <Tooltip content={<ChartTooltip prefix="₹" />} />
-                <Area type="monotone" dataKey="high" stroke="none" fill="url(#fcFill)" />
+                <Area type="monotone" dataKey="high" name="Upper Band" stroke="none" fill="url(#fcFill)" />
+                <Area type="monotone" dataKey="low" name="Lower Band" stroke="#c4b5fd" strokeDasharray="3 3" fill="transparent" />
                 <Line type="monotone" dataKey="forecast" name="Forecast" stroke="#8b5cf6" strokeWidth={3} dot={false} />
               </AreaChart>
             </ResponsiveContainer>
@@ -186,6 +207,7 @@ export default function OutletAgent() {
         )}
       </GlassCard>
 
+      <div id="outlet-comparison-table">
       <GlassCard className="p-5">
         <h2 className="font-semibold text-slate-900 dark:text-white mb-1">Compare Franchise Locations</h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">All outlets, live from the database</p>
@@ -215,6 +237,7 @@ export default function OutletAgent() {
           />
         )}
       </GlassCard>
+      </div>
     </div>
   );
 }

@@ -5,9 +5,14 @@ from pydantic import BaseModel
 
 class NotificationOut(BaseModel):
     id: int
+    outlet_id: Optional[int] = None
+    severity: str = "medium"
+    status: str = "unread"
     title: str
     message: Optional[str]
     is_read: bool
+    acknowledged_at: Optional[datetime] = None
+    resolved_at: Optional[datetime] = None
     created_at: datetime
 
     class Config:

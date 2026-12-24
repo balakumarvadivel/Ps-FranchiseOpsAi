@@ -49,7 +49,8 @@ def send_email(to_email: str, subject: str, body_text: str, body_html: str | Non
 
 
 def send_password_reset_email(to_email: str, raw_token: str, frontend_url: str = "") -> bool:
-    reset_link = f"{frontend_url or 'http://localhost:5173'}/reset-password?token={raw_token}"
+    base_url = (frontend_url or settings.FRONTEND_URL).rstrip("/")
+    reset_link = f"{base_url}/reset-password?token={raw_token}"
     subject = "Reset your FranchiseOps AI password"
     body_text = (
         f"You requested a password reset.\n\n"

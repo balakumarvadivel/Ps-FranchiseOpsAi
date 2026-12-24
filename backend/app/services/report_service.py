@@ -6,7 +6,7 @@ of flat dicts (easy to hand to pandas/csv/reportlab). `write_report_file`
 then serializes that dataset to PDF, Excel, or CSV under `generated_reports/`.
 """
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -43,7 +43,7 @@ def build_report_rows(db: Session, report_type: str, outlet_id: Optional[int],
         if date_from:
             query = query.filter(Sale.sale_date >= date_from)
         if date_to:
-            query = query.filter(Sale.sale_date <= date_to)
+            query = query.filter(Sale.sale_date < (date_to + timedelta(days=1)))
         rows = [{
             "Outlet": s.outlet.name, "Product": s.product.name, "Quantity": s.quantity,
             "Unit Price": float(s.unit_price), "Discount": float(s.discount),
