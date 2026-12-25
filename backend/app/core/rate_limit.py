@@ -16,14 +16,14 @@ from collections import defaultdict
 
 from fastapi import HTTPException, Request, status
 
-# ip -> list of unix timestamps of recent attempts
+# (ip, bucket) -> list of unix timestamps of recent attempts
 _attempts: dict[str, list[float]] = defaultdict(list)
 
 
-def rate_limit(request: Request, max_attempts: int = 10, window_seconds: int = 60):
+def rate_limit(request: Request, max_attempts: int = 10, window_seconds: int = 60, bucket: str = "default"):
     """
     FastAPI dependency: raises 429 if this client IP has made more than
-    `max_attempts` requests to this dependency in the last `window_seconds`.
+    `max_attempts` requests to this bucket in the last `window_seconds`.
     """
     client_ip = request.client.host if request.client else "unknown"
 
@@ -31,25 +31,26 @@ def rate_limit(request: Request, max_attempts: int = 10, window_seconds: int = 6
     if settings.ENV == "test" and client_ip in ("testclient", "127.0.0.1", "localhost"):
         return
     now = time.time()
+    key = f"{client_ip}:{bucket}"
 
-    _attempts[client_ip] = [t for t in _attempts[client_ip] if now - t < window_seconds]
+    _attempts[key] = [t for t in _attempts[key] if now - t < window_seconds]
 
-    if len(_attempts[client_ip]) >= max_attempts:
+    if len(_attempts[key]) >= max_attempts:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Too many attempts. Try again in {window_seconds} seconds.",
         )
 
-    _attempts[client_ip].append(now)
+    _attempts[key].append(now)
 
 
 def login_rate_limit(request: Request):
-    rate_limit(request, max_attempts=10, window_seconds=60)
+    rate_limit(request, max_attempts=10, window_seconds=60, bucket="login")
 
 
 def register_rate_limit(request: Request):
-    rate_limit(request, max_attempts=5, window_seconds=300)
+    rate_limit(request, max_attempts=5, window_seconds=300, bucket="register")
 
 
 def forgot_password_rate_limit(request: Request):
-    rate_limit(request, max_attempts=3, window_seconds=300)
+    rate_limit(request, max_attempts=3, window_seconds=300, bucket="forgot_password")

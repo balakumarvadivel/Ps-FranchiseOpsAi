@@ -1,12 +1,18 @@
 import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard, Store, Boxes, Users, Megaphone, ShieldCheck, Brain,
-  Lightbulb, FileBarChart, Settings, Sparkles, X, Zap, UploadCloud, UserCog,
+  Lightbulb, FileBarChart, Settings, Sparkles, X, Zap, UploadCloud, UserCog, Bot, CheckSquare, PlayCircle, GitBranch, ScrollText,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 
 const baseNavItems = [
   { to: "/app/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/app/agents", label: "Agent Control Center", icon: Bot },
+  { to: "/app/recommendations", label: "Recommendations", icon: Lightbulb },
+  { to: "/app/workflows", label: "Workflows", icon: GitBranch },
+  { to: "/app/approvals", label: "Approval Inbox", icon: CheckSquare },
+  { to: "/app/actions", label: "Action Center", icon: PlayCircle },
+  { to: "/app/audit-trail", label: "Audit Trail", icon: ScrollText },
   { to: "/app/data-validation", label: "Data Validation", icon: UploadCloud },
   { to: "/app/outlets", label: "Outlet Performance Agent", icon: Store },
   { to: "/app/inventory", label: "Inventory Agent", icon: Boxes },
@@ -14,7 +20,6 @@ const baseNavItems = [
   { to: "/app/marketing", label: "Marketing Agent", icon: Megaphone },
   { to: "/app/audit", label: "Audit Agent", icon: ShieldCheck },
   { to: "/app/intelligence", label: "Intelligence Engine", icon: Brain },
-  { to: "/app/recommendations", label: "Recommendations", icon: Lightbulb },
   { to: "/app/reports", label: "Reports", icon: FileBarChart },
   { to: "/app/settings", label: "Settings", icon: Settings },
 ];

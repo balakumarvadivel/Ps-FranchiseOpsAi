@@ -17,6 +17,11 @@ from app.models.inventory import Inventory
 from app.models.staff import Employee
 from app.models.marketing_audit import Audit, MarketingCampaign
 from app.models.ai import Recommendation, Alert, AIInsight
+from app.models.agents import AgentMessage, AgentCorrelation, ActionWorkflow
+from app.models.governance import DecisionAuditLog
+from app.models.workflows import WorkflowInstance
+from app.models.approvals import ApprovalPolicy, ApprovalRequest
+from app.models.actions import ActionRecord, PurchaseOrderDraft
 
 # Every model with a direct outlet_id column. Order doesn't matter.
 SCOPED_MODELS: dict[str, Type] = {
@@ -29,6 +34,15 @@ SCOPED_MODELS: dict[str, Type] = {
     "Recommendation": Recommendation,
     "Alert": Alert,
     "AIInsight": AIInsight,
+    "AgentMessage": AgentMessage,
+    "AgentCorrelation": AgentCorrelation,
+    "ActionWorkflow": ActionWorkflow,
+    "DecisionAuditLog": DecisionAuditLog,
+    "WorkflowInstance": WorkflowInstance,
+    "ApprovalPolicy": ApprovalPolicy,
+    "ApprovalRequest": ApprovalRequest,
+    "ActionRecord": ActionRecord,
+    "PurchaseOrderDraft": PurchaseOrderDraft,
 }
 
 
@@ -47,7 +61,11 @@ def apply_outlet_scope(query: Query, model: Type, allowed_outlet_ids: list[int] 
     if model not in SCOPED_MODELS.values():
         return query
 
-    nullable_ok = model in (MarketingCampaign, Recommendation, Alert, AIInsight)
+    nullable_ok = model in (
+        MarketingCampaign, Recommendation, Alert, AIInsight,
+        AgentMessage, AgentCorrelation, ActionWorkflow, DecisionAuditLog,
+        WorkflowInstance, ApprovalPolicy, ApprovalRequest, ActionRecord,
+    )
     if nullable_ok:
         return query.filter(model.outlet_id.in_(allowed_outlet_ids) | model.outlet_id.is_(None))
     return query.filter(model.outlet_id.in_(allowed_outlet_ids))

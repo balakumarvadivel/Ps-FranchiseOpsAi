@@ -15,7 +15,7 @@ export function ProtectedRoute({ children, allowedRoles }) {
         <div>
           <p className="text-lg font-semibold text-slate-800 dark:text-white">Access restricted</p>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Your role ({user?.role}) doesn't have access to this page.
+            Your role ({user?.role}) doesn&apos;t have access to this page.
           </p>
         </div>
       </div>

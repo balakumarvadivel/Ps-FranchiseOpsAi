@@ -9,7 +9,7 @@ export default function NotFound() {
           <Sparkles size={24} className="text-white" />
         </div>
         <p className="text-5xl font-bold text-slate-900 dark:text-white mb-2">404</p>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">This page doesn't exist in FranchiseOps AI.</p>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">This page doesn&apos;t exist in FranchiseOps AI.</p>
         <Link to="/app/dashboard" className="px-4 py-2 rounded-xl text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-purple-600">
           Back to Dashboard
         </Link>

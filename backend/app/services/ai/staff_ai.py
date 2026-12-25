@@ -94,10 +94,20 @@ def shift_optimization_suggestions(db: Session, outlet_id: int, lookback_days: i
     sales_hour_counts = Counter(row.sale_date.hour for row in sales_rows)
 
     employee_ids = [e.id for e in db.query(Employee.id).filter(Employee.outlet_id == outlet_id).all()]
-    shift_rows = db.query(Shift.start_time).filter(
+    shift_rows = db.query(Shift.start_time, Shift.end_time).filter(
         Shift.employee_id.in_(employee_ids), Shift.shift_date >= since,
     ).all() if employee_ids else []
-    shift_hour_counts = Counter(row.start_time.hour for row in shift_rows)
+    shift_hour_counts: Counter[int] = Counter()
+    for row in shift_rows:
+        start_h = row.start_time.hour
+        end_h = row.end_time.hour
+        if end_h > start_h:
+            for h in range(start_h, end_h):
+                shift_hour_counts[h] += 1
+        else:
+            # Handle overnight shifts (e.g. 22:00 -> 06:00)
+            for h in list(range(start_h, 24)) + list(range(0, end_h)):
+                shift_hour_counts[h] += 1
 
     if not sales_hour_counts:
         return []
@@ -110,10 +120,10 @@ def shift_optimization_suggestions(db: Session, outlet_id: int, lookback_days: i
         staff_on_shift = shift_hour_counts.get(hour, 0)
         if staff_on_shift == 0:
             suggestions.append(
-                f"Peak sales hour {hour:02d}:00 has no scheduled shift starts — consider adding staff coverage."
+                f"Peak sales hour {hour:02d}:00 has no scheduled staff coverage — consider adding a shift covering this hour."
             )
         elif staff_on_shift == 1:
             suggestions.append(
-                f"Peak sales hour {hour:02d}:00 is covered by only 1 shift start — consider a second staff member."
+                f"Peak sales hour {hour:02d}:00 is covered by only 1 scheduled shift — consider adding a second staff member."
             )
     return suggestions

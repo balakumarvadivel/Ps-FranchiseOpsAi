@@ -208,7 +208,7 @@ function PermissionsTab() {
           ))}
         </tbody>
       </table>
-      <p className="text-[11px] text-slate-400 mt-3">Admin always has every permission and can't be edited here.</p>
+      <p className="text-[11px] text-slate-400 mt-3">Admin always has every permission and can&apos;t be edited here.</p>
     </div>
   );
 }

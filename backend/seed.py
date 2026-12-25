@@ -36,7 +36,7 @@ def run_sql_file(engine, path: Path, label: str):
         print(f"  ✗ {label} not found at {path}")
         sys.exit(1)
 
-    sql = path.read_text()
+    sql = path.read_text(encoding="utf-8")
     print(f"  Running {label} ({len(sql.splitlines())} lines)...")
     with engine.begin() as conn:
         # Postgres allows multiple ;-separated statements in one execute()
@@ -81,7 +81,14 @@ def main():
         reset_database(engine)
 
     print("\n1. Applying schema...")
-    run_sql_file(engine, SCHEMA_FILE, "schema.sql")
+    with engine.connect() as conn:
+        has_roles = conn.execute(text(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='roles')"
+        )).scalar()
+    if has_roles and not args.reset:
+        print("  ✓ Schema already exists (skipping schema.sql; pass --reset to recreate)")
+    else:
+        run_sql_file(engine, SCHEMA_FILE, "schema.sql")
 
     print("\n2. Seeding demo data...")
     run_sql_file(engine, SEED_FILE, "seed.sql")

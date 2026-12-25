@@ -11,6 +11,7 @@ from app.models.inventory import Inventory
 from app.models.staff import Employee
 from app.schemas.data_validation import CommitRequest, CommitResult
 from app.services.data_validation import read_upload, validate_dataset, SCHEMAS
+from app.agents.hooks import emit_business_event
 
 router = APIRouter(prefix="/api/v1/data-validation", tags=["Data Validation & Processing"])
 
@@ -76,22 +77,35 @@ def commit_cleaned_data(payload: CommitRequest, db: Session = Depends(get_db), c
             if payload.dataset_type == "sales":
                 quantity = int(row["quantity"])
                 unit_price = float(row["unit_price"])
+                discount = float(row.get("discount") or 0)
+                total_amount = (quantity * unit_price) - discount
+                if total_amount < 0:
+                    raise ValueError("Discount exceeds sale total")
                 db.add(Sale(
                     outlet_id=row_outlet_id, product_id=int(row["product_id"]),
-                    quantity=quantity, unit_price=unit_price, total_amount=quantity * unit_price,
-                    discount=float(row.get("discount") or 0),
+                    quantity=quantity, unit_price=unit_price, total_amount=total_amount,
+                    discount=discount,
                     sale_date=row.get("sale_date") or datetime.utcnow(),
                 ))
             elif payload.dataset_type == "inventory":
+                from app.models.inventory import Product
+                from app.routers.inventory import _recompute_status
+                product_id = int(row["product_id"])
+                qty = int(row["quantity"])
+                product = db.query(Product).filter(Product.id == product_id).first()
+                if not product:
+                    raise ValueError(f"product_id {product_id} does not exist")
+                new_status = _recompute_status(qty, product.reorder_level)
                 existing = db.query(Inventory).filter(
-                    Inventory.outlet_id == row_outlet_id, Inventory.product_id == int(row["product_id"]),
+                    Inventory.outlet_id == row_outlet_id, Inventory.product_id == product_id,
                 ).first()
                 if existing:
-                    existing.quantity = int(row["quantity"])
+                    existing.quantity = qty
+                    existing.warehouse_status = new_status
                 else:
                     db.add(Inventory(
-                        outlet_id=row_outlet_id, product_id=int(row["product_id"]),
-                        quantity=int(row["quantity"]),
+                        outlet_id=row_outlet_id, product_id=product_id,
+                        quantity=qty, warehouse_status=new_status,
                     ))
             elif payload.dataset_type == "employees":
                 db.add(Employee(
@@ -104,4 +118,10 @@ def commit_cleaned_data(payload: CommitRequest, db: Session = Depends(get_db), c
             errors.append(f"Row {i}: {exc}")
 
     db.commit()
+    if inserted > 0:
+        emit_business_event(
+            db, "data.imported", source="data_validation",
+            payload={"dataset_type": payload.dataset_type, "inserted": inserted, "skipped": skipped},
+            severity="low",
+        )
     return CommitResult(dataset_type=payload.dataset_type, inserted=inserted, skipped=skipped, errors=errors[:20])

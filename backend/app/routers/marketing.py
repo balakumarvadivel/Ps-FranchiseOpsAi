@@ -13,6 +13,7 @@ from app.services.ai.marketing_ai import (
     rank_campaigns, segment_customers, budget_optimization_recommendation,
 )
 from app.services.ai.recommender import recommend_campaign
+from app.agents.hooks import emit_business_event
 
 router = APIRouter(prefix="/api/v1/marketing", tags=["Marketing Agent"])
 
@@ -46,11 +47,22 @@ def list_campaigns(response: Response, outlet_id: Optional[int] = None, paginati
 
 @router.post("/campaigns", response_model=CampaignOut, status_code=status.HTTP_201_CREATED,
              dependencies=[Depends(require_role("admin", "regional_manager"))])
-def create_campaign(payload: CampaignCreate, db: Session = Depends(get_db)):
+def create_campaign(payload: CampaignCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    allowed = scoped_outlet_ids(current_user, db)
+    if allowed is not None:
+        if payload.outlet_id is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can create network-wide campaigns")
+        if payload.outlet_id not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized for this outlet")
     campaign = MarketingCampaign(**payload.model_dump())
     db.add(campaign)
     db.commit()
     db.refresh(campaign)
+    emit_business_event(
+        db, "campaign.updated", source="marketing", outlet_id=campaign.outlet_id,
+        payload={"campaign_id": campaign.id, "name": campaign.name, "roi_percent": campaign.roi_percent, "status": campaign.status},
+        severity="medium" if campaign.roi_percent < 0 else "low",
+    )
     return _to_out(campaign)
 
 
@@ -61,12 +73,17 @@ def update_campaign(campaign_id: int, payload: CampaignUpdate, db: Session = Dep
     if not campaign:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Campaign not found")
     allowed = scoped_outlet_ids(current_user, db)
-    if allowed is not None and campaign.outlet_id is not None and campaign.outlet_id not in allowed:
+    if allowed is not None and (campaign.outlet_id is None or campaign.outlet_id not in allowed):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized for this campaign")
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(campaign, field, value)
     db.commit()
     db.refresh(campaign)
+    emit_business_event(
+        db, "campaign.updated", source="marketing", outlet_id=campaign.outlet_id,
+        payload={"campaign_id": campaign.id, "name": campaign.name, "roi_percent": campaign.roi_percent, "status": campaign.status},
+        severity="medium" if campaign.roi_percent < 0 else "low",
+    )
     return _to_out(campaign)
 
 
@@ -129,7 +146,8 @@ def customer_segments(outlet_id: Optional[int] = None, db: Session = Depends(get
 @router.get("/budget-optimization")
 def budget_optimization(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """AI feature: Marketing Budget Optimization."""
-    result = budget_optimization_recommendation(db)
+    allowed = scoped_outlet_ids(current_user, db)
+    result = budget_optimization_recommendation(db, allowed_outlet_ids=allowed)
     if not result:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not enough campaign data across channels yet")
     return result
@@ -138,7 +156,10 @@ def budget_optimization(db: Session = Depends(get_db), current_user: User = Depe
 @router.get("/campaign-recommendation")
 def campaign_recommendation(region: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """AI feature: Campaign Recommendation for a given region, based on best historical channel ROI."""
+    allowed = scoped_outlet_ids(current_user, db)
     ranked = rank_campaigns(db)
+    if allowed is not None:
+        ranked = [c for c in ranked if c.outlet_id is None or c.outlet_id in allowed]
     if not ranked:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No campaign history to base a recommendation on")
     best = ranked[0]

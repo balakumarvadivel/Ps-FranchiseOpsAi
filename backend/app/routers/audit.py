@@ -15,6 +15,7 @@ from app.schemas.audit import (
 )
 from app.services.ai.audit_ai import compute_audit_risk, compliance_recommendation
 from app.services.ai.anomaly import iqr_anomalies
+from app.agents.hooks import emit_business_event
 
 router = APIRouter(prefix="/api/v1/audits", tags=["Audit Agent"])
 
@@ -87,6 +88,11 @@ def complete_audit(audit_id: int, payload: AuditComplete, db: Session = Depends(
     audit.risk_score = risk_data["risk_score"]
     db.commit()
     db.refresh(audit)
+    emit_business_event(
+        db, "audit.completed", source="audit", outlet_id=audit.outlet_id,
+        payload={"audit_id": audit.id, "compliance_score": float(audit.compliance_score or 0), "risk_score": float(audit.risk_score or 0)},
+        severity="critical" if risk_data["fraud_risk_flag"] else "high" if risk_data["risk_score"] >= 60 else "low",
+    )
     return audit
 
 
@@ -103,6 +109,11 @@ def add_audit_finding(payload: AuditReportCreate, db: Session = Depends(get_db),
     db.add(report)
     db.commit()
     db.refresh(report)
+    emit_business_event(
+        db, "audit.finding_added", source="audit", outlet_id=audit.outlet_id,
+        payload={"audit_id": audit.id, "report_id": report.id, "severity": report.severity, "is_violation": report.is_violation},
+        severity=report.severity if report.is_violation else "low",
+    )
     return report
 
 

@@ -8,13 +8,19 @@ from app.core.deps import get_current_user, scoped_outlet_ids
 from app.database import get_db
 from app.models.user import User, Outlet
 from app.models.sales import Sale
-from app.models.inventory import Product
-from app.models.marketing_audit import Audit
+from app.models.inventory import Product, Inventory
+from app.models.staff import Employee, Attendance
+from app.models.marketing_audit import Audit, MarketingCampaign
 from app.services.ai.health_score import compute_outlet_health_score, compute_outlet_health_breakdown
-from app.services.ai.forecasting import linear_regression_forecast
+from app.services.ai.forecasting import linear_regression_forecast, evaluate_forecast_backtest
 from app.services.ai.anomaly import zscore_anomalies
 from app.services.ai.recommender import recommend_for_outlet, recommend_audit
 from app.services.ai.nlg_summary import generate_executive_summary
+from app.services.ai.intelligence import (
+    compute_inventory_demand_forecast,
+    compute_risk_predictions,
+    compute_root_cause_analysis,
+)
 
 router = APIRouter(prefix="/api/v1/ai", tags=["AI Insights"])
 
@@ -65,7 +71,55 @@ def forecast_revenue(
     result = linear_regression_forecast(history, periods_ahead)
     result["range"] = range
     result["history_points"] = len(history)
+    result["is_forecast"] = True
+    result["backtest"] = evaluate_forecast_backtest(history, holdout=min(7, max(1, len(history) // 5)))
     return result
+
+
+@router.get("/forecast/inventory-demand")
+def forecast_inventory_demand(
+    outlet_id: int | None = None,
+    horizon_days: int = Query(14, ge=7, le=90),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """AI feature: Product-level inventory demand forecast & reorder recommendation."""
+    allowed = scoped_outlet_ids(current_user, db)
+    if outlet_id and allowed is not None and outlet_id not in allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized for this outlet")
+    return compute_inventory_demand_forecast(
+        db, allowed_outlet_ids=allowed, outlet_id=outlet_id, horizon_days=horizon_days
+    )
+
+
+@router.get("/risk-predictions")
+def risk_predictions(
+    outlet_id: int | None = None,
+    domain: str | None = Query(None, pattern="^(sales|inventory|staff|marketing|audit)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """AI feature: Unified cross-domain risk register prioritized by severity."""
+    allowed = scoped_outlet_ids(current_user, db)
+    if outlet_id and allowed is not None and outlet_id not in allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized for this outlet")
+    return compute_risk_predictions(db, allowed_outlet_ids=allowed, outlet_id=outlet_id, domain=domain)
+
+
+@router.get("/root-cause/{outlet_id}")
+def root_cause_analysis(
+    outlet_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """AI feature: Cross-agent root-cause analysis connecting signals to corrective actions."""
+    outlet = db.query(Outlet).filter(Outlet.id == outlet_id).first()
+    if not outlet:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Outlet not found")
+    allowed = scoped_outlet_ids(current_user, db)
+    if allowed is not None and outlet_id not in allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized for this outlet")
+    return compute_root_cause_analysis(db, outlet_id)
 
 
 @router.get("/anomalies/sales")
@@ -217,6 +271,50 @@ def executive_summary(db: Session = Depends(get_db), current_user: User = Depend
     best_outlet, best_health = scored[0]
     worst_outlet, worst_health = scored[-1]
 
+    # Real growth % for the top-performing outlet (not its health score)
+    best_cur = float(db.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(
+        Sale.outlet_id == best_outlet.id, Sale.sale_date >= window_start).scalar() or 0)
+    best_prev = float(db.query(func.coalesce(func.sum(Sale.total_amount), 0)).filter(
+        Sale.outlet_id == best_outlet.id, Sale.sale_date >= prev_start, Sale.sale_date < window_start).scalar() or 0)
+    best_growth = round(((best_cur - best_prev) / best_prev) * 100, 1) if best_prev else 0.0
+
+    # Real profit margin % across the scoped network in the last 30 days
+    cost_total = float(
+        db.query(func.coalesce(func.sum(Sale.quantity * Product.cost_price), 0))
+        .join(Product, Product.id == Sale.product_id)
+        .filter(Sale.outlet_id.in_(outlet_ids), Sale.sale_date >= window_start)
+        .scalar() or 0
+    )
+    profit_margin_pct = round(((current_rev - cost_total) / current_rev) * 100, 1) if current_rev > 0 else 0.0
+
+    # Cross-domain summary metrics
+    inventory_issues = db.query(func.count(Inventory.id)).filter(
+        Inventory.outlet_id.in_(outlet_ids),
+        Inventory.warehouse_status.in_(["low_stock", "out_of_stock"]),
+    ).scalar() or 0
+
+    emp_ids = [e.id for e in db.query(Employee.id).filter(Employee.outlet_id.in_(outlet_ids), Employee.status == "active").all()]
+    avg_attendance = None
+    if emp_ids:
+        att_total = db.query(func.count(Attendance.id)).filter(
+            Attendance.employee_id.in_(emp_ids), Attendance.date >= window_start,
+        ).scalar() or 0
+        if att_total:
+            att_present = db.query(func.count(Attendance.id)).filter(
+                Attendance.employee_id.in_(emp_ids), Attendance.date >= window_start, Attendance.status == "present",
+            ).scalar() or 0
+            avg_attendance = round((att_present / att_total) * 100, 1)
+
+    avg_compliance = db.query(func.avg(Audit.compliance_score)).filter(
+        Audit.outlet_id.in_(outlet_ids), Audit.status == "completed", Audit.compliance_score.isnot(None),
+    ).scalar()
+    avg_compliance = round(float(avg_compliance), 1) if avg_compliance is not None else None
+
+    active_campaigns = db.query(func.count(MarketingCampaign.id)).filter(
+        MarketingCampaign.status == "active",
+        MarketingCampaign.outlet_id.in_(outlet_ids) | MarketingCampaign.outlet_id.is_(None),
+    ).scalar() or 0
+
     critical_count = sum(1 for _, h in scored if h < 50)
     overall_health = round(sum(h for _, h in scored) / len(scored), 1)
 
@@ -225,10 +323,10 @@ def executive_summary(db: Session = Depends(get_db), current_user: User = Depend
         revenue_growth_percent=revenue_growth,
         overall_health_score=overall_health,
         best_outlet_name=best_outlet.name,
-        best_outlet_growth=best_health,   # health used as a stand-in trend indicator for the best outlet
+        best_outlet_growth=best_growth,
         worst_outlet_name=worst_outlet.name,
         worst_outlet_health=worst_health,
-        profit_margin_percent=22.0,        # replace with a real aggregate once cost data is populated
+        profit_margin_percent=profit_margin_pct,
         critical_outlet_count=critical_count,
     )
 
@@ -236,8 +334,13 @@ def executive_summary(db: Session = Depends(get_db), current_user: User = Depend
         "summary": summary_text,
         "total_revenue": current_rev,
         "revenue_growth_percent": revenue_growth,
+        "profit_margin_percent": profit_margin_pct,
         "overall_health_score": overall_health,
-        "best_outlet": {"id": best_outlet.id, "name": best_outlet.name, "health_score": best_health},
+        "best_outlet": {"id": best_outlet.id, "name": best_outlet.name, "health_score": best_health, "growth_percent": best_growth},
         "worst_outlet": {"id": worst_outlet.id, "name": worst_outlet.name, "health_score": worst_health},
         "critical_outlet_count": critical_count,
+        "inventory_issues_count": int(inventory_issues),
+        "avg_attendance_rate": avg_attendance,
+        "avg_compliance_score": avg_compliance,
+        "active_campaigns_count": int(active_campaigns),
     }

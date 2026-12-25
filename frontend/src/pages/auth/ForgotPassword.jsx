@@ -7,6 +7,7 @@ import { authService } from "../../services/authService";
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
+  const [devToken, setDevToken] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -15,7 +16,8 @@ export default function ForgotPassword() {
     setLoading(true);
     setError(null);
     try {
-      await authService.forgotPassword(email);
+      const res = await authService.forgotPassword(email);
+      setDevToken(res?.dev_reset_token || null);
       setSent(true);
     } catch (err) {
       setError(err.response?.data?.message || "Something went wrong");
@@ -43,6 +45,17 @@ export default function ForgotPassword() {
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               If an account exists for {email}, a reset link has been sent.
             </p>
+            {devToken && (
+              <div className="mt-4 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-left">
+                <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">Dev mode (SMTP not configured)</p>
+                <Link
+                  to={`/reset-password?token=${encodeURIComponent(devToken)}`}
+                  className="inline-block mt-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Continue to reset password →
+                </Link>
+              </div>
+            )}
             <Link to="/login" className="inline-block mt-5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">
               Back to sign in
             </Link>
@@ -50,7 +63,7 @@ export default function ForgotPassword() {
         ) : (
           <>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white mb-1">Reset your password</h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">Enter your email and we'll send you a reset link.</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">Enter your email and we&apos;ll send you a reset link.</p>
 
             {error && <div className="text-xs text-rose-600 bg-rose-50 dark:bg-rose-500/10 dark:text-rose-400 rounded-lg px-3 py-2 mb-4">{error}</div>}
 

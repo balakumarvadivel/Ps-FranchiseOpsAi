@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Text, Numeric, Date, Boolean
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Text, Numeric, Date, Boolean, UniqueConstraint, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -28,10 +28,26 @@ class Recommendation(Base):
     description = Column(Text, nullable=True)
     priority = Column(String(20), nullable=False)  # critical|high|medium|low
     category = Column(String(50), nullable=True)  # inventory|marketing|staff|audit|finance
-    status = Column(String(20), default="open")  # open|in_progress|resolved|dismissed
+    status = Column(String(20), default="open")  # open|proposed|accepted|in_progress|resolved|dismissed|expired|superseded
+    source_agent = Column(String(60), nullable=True, index=True)
+    source_execution_id = Column(Integer, ForeignKey("agent_executions.id", ondelete="SET NULL"), nullable=True)
+    correlation_id = Column(String(64), nullable=True, index=True)
+    analysis_method = Column(String(60), nullable=True)
+    severity = Column(String(20), nullable=True, index=True)
+    confidence = Column(Numeric(5, 2), nullable=True)  # NULL unless statistically derived
+    expected_impact = Column(Text, nullable=True)
+    estimated_cost = Column(Numeric(14, 2), nullable=True)
+    risk_class = Column(String(30), nullable=False, default="approval_required")
+    # low_risk_auto_eligible | approval_required | blocked_no_auto
+    recommended_action_type = Column(String(60), nullable=True)
+    evidence_json = Column(JSON, nullable=True)
+    review_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    superseded_by_id = Column(Integer, ForeignKey("recommendations.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     outlet = relationship("Outlet")
+    sources = relationship("RecommendationSource", back_populates="recommendation", cascade="all, delete-orphan")
 
 
 class Alert(Base):
@@ -50,12 +66,21 @@ class Alert(Base):
 
 class Notification(Base):
     __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "dedup_key", name="uq_notifications_user_dedup_key"),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    outlet_id = Column(Integer, ForeignKey("outlets.id", ondelete="SET NULL"), nullable=True)
+    severity = Column(String(20), default="medium", nullable=False)  # low|medium|high|critical
+    status = Column(String(20), default="unread", nullable=False)  # unread|read|acknowledged|resolved
+    dedup_key = Column(String(160), nullable=True, index=True)
     title = Column(String(255), nullable=False)
     message = Column(Text, nullable=True)
     is_read = Column(Boolean, default=False)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     user = relationship("User")

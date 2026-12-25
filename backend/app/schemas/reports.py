@@ -15,7 +15,6 @@ class ReportOut(BaseModel):
     id: int
     report_type: str
     format: str
-    file_path: Optional[str]
     date_from: Optional[date]
     date_to: Optional[date]
     created_at: datetime

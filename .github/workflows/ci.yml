@@ -1,0 +1,223 @@
+name: FranchiseOps AI CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend Lint, Build & Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm ls --depth=0
+      - name: npm audit (report)
+        continue-on-error: true
+        run: npm audit --omit=dev
+      - run: npm run lint
+      - run: npm run build
+
+  backend-security:
+    name: Python Security Scans (Bandit & pip-audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install --no-cache-dir bandit pip-audit
+      - run: bandit -r app -ll -f txt
+      - run: pip-audit -r requirements.txt
+
+  backend-sqlite:
+    name: Backend SQLite Test Suite
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install --no-cache-dir -r requirements.txt
+      - env:
+          ENV: test
+        run: python -m pytest tests -v --tb=short
+
+  backend-postgres-redis:
+    name: PostgreSQL 18 + Real Redis 7 Multi-Worker Verification
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_ephemeral_password
+          POSTGRES_DB: franchiseops_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ci_user -d franchiseops_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install --no-cache-dir -r requirements.txt "redis>=5.0.0" websockets
+      - name: Apply schema.sql & check migrations idempotency
+        env:
+          PGPASSWORD: ci_ephemeral_password
+        run: |
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/schema.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_4_action_engine.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_4_action_engine.sql
+      - name: Run full PostgreSQL 18 pytest suite
+        env:
+          ENV: test
+          TEST_PG_URL: postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_ci_pytest
+          PGPASSWORD: ci_ephemeral_password
+        run: |
+          createdb -h 127.0.0.1 -U ci_user franchiseops_ci_pytest
+          python -c "
+          import os, sys, pytest
+          from sqlalchemy import create_engine
+          from sqlalchemy.orm import sessionmaker
+          import app.database as app_db
+          import tests.conftest as cf
+          pg_url = os.environ['TEST_PG_URL']
+          eng = create_engine(pg_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
+          sess = sessionmaker(autocommit=False, autoflush=False, bind=eng)
+          cf.TEST_DATABASE_URL = pg_url
+          cf.engine = eng
+          cf.TestingSessionLocal = sess
+          app_db.engine = eng
+          app_db.SessionLocal = sess
+          rc = pytest.main(['tests', '-v', '--tb=short', '--ignore=tests/test_redis_multiprocess.py'])
+          eng.dispose()
+          sys.exit(rc)
+          "
+      - name: Run real Redis 7 multi-process WebSocket verification
+        env:
+          DATABASE_URL: postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_ci
+          REDIS_URL: redis://127.0.0.1:6379/0
+          SECRET_KEY: ci-ephemeral-secret-key-not-for-production-use-32c
+        run: python -m pytest tests/test_redis_multiprocess.py -v --tb=short
+
+  docker-verify:
+    name: Backend Docker Build & Non-Root Smoke Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_ephemeral_password
+          POSTGRES_DB: franchiseops_docker
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ci_user -d franchiseops_docker"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -t franchiseops-backend:ci backend
+      - name: Verify non-root user
+        run: test "$(docker run --rm franchiseops-backend:ci whoami)" = "appuser"
+      - name: Smoke test /health and /ready
+        run: |
+          docker run -d --name fops-ci --network host \
+            -e DATABASE_URL=postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_docker \
+            -e SECRET_KEY=ci-ephemeral-secret-key-not-for-production-use-32c \
+            -e ENV=production \
+            -e SCHEDULER_ENABLED=false \
+            franchiseops-backend:ci
+          trap "docker rm -f fops-ci" EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8000/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8000/ready
+          docker stop --time=15 fops-ci
+
+  playwright-e2e:
+    name: Playwright End-to-End Regression
+    runs-on: ubuntu-latest
+    needs: [frontend, backend-sqlite]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_ephemeral_password
+          POSTGRES_DB: franchiseops_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ci_user -d franchiseops_e2e"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: pip install --no-cache-dir -r backend/requirements.txt playwright
+      - run: playwright install --with-deps chromium
+      - run: npm ci --prefix frontend
+      - name: Apply schema & run Phase 4.5 E2E suite
+        env:
+          PGPASSWORD: ci_ephemeral_password
+          DATABASE_URL: postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_e2e
+          SECRET_KEY: ci-ephemeral-secret-key-not-for-production-use-32c
+          FRONTEND_ORIGINS: '["http://127.0.0.1:5175","http://localhost:5175"]'
+          RATE_LIMIT_ENABLED: "false"
+          VITE_API_BASE_URL: http://127.0.0.1:8012/api/v1
+          E2E_BACKEND_URL: http://127.0.0.1:8012
+          E2E_FRONTEND_URL: http://127.0.0.1:5175
+        run: |
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_e2e -v ON_ERROR_STOP=1 -f database/schema.sql
+          (cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8012 --log-level warning) &
+          BE_PID=$!
+          (cd frontend && npx vite --host 127.0.0.1 --port 5175) &
+          FE_PID=$!
+          trap "kill $BE_PID $FE_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8012/health && break; sleep 1; done
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:5175/login && break; sleep 1; done
+          python backend/tests/e2e_browser_phase4_5.py

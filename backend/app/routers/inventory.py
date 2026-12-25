@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, scoped_outlet_ids
+from app.core.deps import get_current_user, require_role, scoped_outlet_ids
 from app.core.pagination import Pagination, paginate_with_headers
 from app.database import get_db
 from app.models.user import User
@@ -17,6 +17,7 @@ from app.schemas.inventory import (
 )
 from app.services.ai.recommender import recommend_stock_transfer
 from app.services.inventory_recommendations import inventory_recommendation_objects
+from app.agents.hooks import emit_business_event
 
 router = APIRouter(prefix="/api/v1/inventory", tags=["Inventory"])
 
@@ -45,6 +46,8 @@ def list_inventory(
     if allowed is not None:
         query = query.filter(Inventory.outlet_id.in_(allowed))
     if outlet_id:
+        if allowed is not None and outlet_id not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized for this outlet")
         query = query.filter(Inventory.outlet_id == outlet_id)
     if warehouse_status:
         query = query.filter(Inventory.warehouse_status == warehouse_status)
@@ -75,6 +78,12 @@ def update_stock(inventory_id: int, payload: InventoryUpdate, db: Session = Depe
     row.warehouse_status = _recompute_status(payload.quantity, row.product.reorder_level)
     db.commit()
     db.refresh(row)
+    event_name = "inventory.low_stock" if row.warehouse_status in ("low_stock", "out_of_stock") else "inventory.updated"
+    emit_business_event(
+        db, event_name, source="inventory", outlet_id=row.outlet_id,
+        payload={"inventory_id": row.id, "product_id": row.product_id, "quantity": row.quantity, "warehouse_status": row.warehouse_status},
+        severity="critical" if row.warehouse_status == "out_of_stock" else "high" if row.warehouse_status == "low_stock" else "low",
+    )
     return InventoryOut(
         id=row.id, outlet_id=row.outlet_id, product_id=row.product_id, quantity=row.quantity,
         warehouse_status=row.warehouse_status, last_restocked=row.last_restocked,
@@ -82,8 +91,10 @@ def update_stock(inventory_id: int, payload: InventoryUpdate, db: Session = Depe
     )
 
 
-@router.post("/products", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
-def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
+@router.post("/products", response_model=ProductOut, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_role("admin", "regional_manager"))])
+def create_product(payload: ProductCreate, db: Session = Depends(get_db),
+                   current_user: User = Depends(get_current_user)):
     if db.query(Product).filter(Product.sku == payload.sku).first():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "SKU already exists")
     product = Product(**payload.model_dump())
@@ -150,8 +161,10 @@ def list_suppliers(db: Session = Depends(get_db), current_user: User = Depends(g
     return db.query(Supplier).order_by(Supplier.name).all()
 
 
-@router.post("/suppliers", response_model=SupplierOut, status_code=status.HTTP_201_CREATED)
-def create_supplier(payload: SupplierCreate, db: Session = Depends(get_db)):
+@router.post("/suppliers", response_model=SupplierOut, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_role("admin", "regional_manager"))])
+def create_supplier(payload: SupplierCreate, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
     supplier = Supplier(**payload.model_dump())
     db.add(supplier)
     db.commit()
@@ -245,3 +258,60 @@ def inventory_value(outlet_id: Optional[int] = None, db: Session = Depends(get_d
         "units_sold_last_90_days": int(units_sold_90d),
         "inventory_turnover_90d": turnover,
     }
+
+
+@router.get("/slow-moving")
+def slow_moving_inventory(
+    outlet_id: Optional[int] = None,
+    days: int = Query(60, ge=14, le=365),
+    max_units_sold: int = Query(5, ge=0, le=500),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Flags stocked SKUs with very low sales velocity over the selected window."""
+    allowed = scoped_outlet_ids(current_user, db)
+    if outlet_id and allowed is not None and outlet_id not in allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized for this outlet")
+
+    inv_q = db.query(Inventory).join(Product, Product.id == Inventory.product_id).filter(Inventory.quantity > 0)
+    if allowed is not None:
+        inv_q = inv_q.filter(Inventory.outlet_id.in_(allowed))
+    if outlet_id:
+        inv_q = inv_q.filter(Inventory.outlet_id == outlet_id)
+
+    since = date.today() - timedelta(days=days)
+    sales_q = db.query(
+        Sale.outlet_id, Sale.product_id, func.coalesce(func.sum(Sale.quantity), 0).label("sold")
+    ).filter(Sale.sale_date >= since)
+    if allowed is not None:
+        sales_q = sales_q.filter(Sale.outlet_id.in_(allowed))
+    if outlet_id:
+        sales_q = sales_q.filter(Sale.outlet_id == outlet_id)
+    sold_map = {(r.outlet_id, r.product_id): int(r.sold) for r in sales_q.group_by(Sale.outlet_id, Sale.product_id).all()}
+
+    results = []
+    for row in inv_q.all():
+        sold = sold_map.get((row.outlet_id, row.product_id), 0)
+        if sold <= max_units_sold:
+            daily_rate = sold / days
+            days_of_cover = round(row.quantity / daily_rate, 1) if daily_rate > 0 else None
+            results.append({
+                "inventory_id": row.id,
+                "outlet_id": row.outlet_id,
+                "outlet_name": row.outlet.name,
+                "product_id": row.product_id,
+                "product_name": row.product.name,
+                "sku": row.product.sku,
+                "quantity": row.quantity,
+                "units_sold": sold,
+                "window_days": days,
+                "stock_value": round(row.quantity * float(row.product.cost_price), 2),
+                "days_of_cover": days_of_cover,
+            })
+
+    return sorted(results, key=lambda r: r["stock_value"], reverse=True)
+
+
+@router.get("/products", response_model=list[ProductOut])
+def list_products(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return db.query(Product).order_by(Product.name).all()

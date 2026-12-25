@@ -1,9 +1,22 @@
 def test_list_users_requires_admin_or_regional_manager(client):
     outlet_mgr_resp = client.post("/api/v1/auth/register", json={
         "full_name": "Basic User", "email": "basic@test.com", "password": "BasicPass123",
-        "role": "outlet_manager", "outlet_id": 1,
+        "role": "regional_manager", "region": "South",
     })
-    headers = {"Authorization": f"Bearer {outlet_mgr_resp.json()['access_token']}"}
+    assert outlet_mgr_resp.status_code == 201
+    # Test with an outlet_manager (needs an existing outlet first)
+    admin_resp = client.post("/api/v1/auth/register", json={
+        "full_name": "First Admin", "email": "firstadmin@test.com", "password": "AdminPass123", "role": "admin",
+    })
+    admin_headers = {"Authorization": f"Bearer {admin_resp.json()['access_token']}"}
+    outlet = client.post("/api/v1/outlets", json={
+        "name": "Test Outlet", "code": "TST-001", "city": "Chennai", "state": "TN", "region": "South",
+    }, headers=admin_headers).json()
+    om_resp = client.post("/api/v1/auth/register", json={
+        "full_name": "Outlet User", "email": "outletuser@test.com", "password": "BasicPass123",
+        "role": "outlet_manager", "outlet_id": outlet["id"],
+    })
+    headers = {"Authorization": f"Bearer {om_resp.json()['access_token']}"}
     resp = client.get("/api/v1/users", headers=headers)
     assert resp.status_code == 403
 
@@ -16,18 +29,20 @@ def test_admin_can_list_users(client, auth_headers):
 
 def test_admin_can_update_user_role(client, auth_headers):
     reg_resp = client.post("/api/v1/auth/register", json={
-        "full_name": "Promote Me", "email": "promote@test.com", "password": "PromotePass123", "role": "admin",
+        "full_name": "Promote Me", "email": "promote@test.com", "password": "PromotePass123",
+        "role": "regional_manager", "region": "South",
     })
     user_id = reg_resp.json()["user"]["id"]
 
-    resp = client.put(f"/api/v1/users/{user_id}", json={"role": "regional_manager"}, headers=auth_headers)
+    resp = client.put(f"/api/v1/users/{user_id}", json={"role": "admin"}, headers=auth_headers)
     assert resp.status_code == 200
-    assert resp.json()["role"] == "regional_manager"
+    assert resp.json()["role"] == "admin"
 
 
 def test_admin_can_deactivate_user(client, auth_headers):
     reg_resp = client.post("/api/v1/auth/register", json={
-        "full_name": "Deactivate Me", "email": "deactivate@test.com", "password": "DeactPass123", "role": "admin",
+        "full_name": "Deactivate Me", "email": "deactivate@test.com", "password": "DeactPass123",
+        "role": "regional_manager", "region": "North",
     })
     user_id = reg_resp.json()["user"]["id"]
 

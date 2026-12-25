@@ -14,6 +14,7 @@ from app.schemas.staff import (
     LeaveRequestCreate, LeaveRequestOut, LeaveDecision,
 )
 from app.services.ai.staff_ai import compute_employee_performance, best_employee, shift_optimization_suggestions
+from app.agents.hooks import emit_business_event
 
 router = APIRouter(prefix="/api/v1/staff", tags=["Staff Agent"])
 
@@ -65,6 +66,11 @@ def mark_attendance(payload: AttendanceMark, db: Session = Depends(get_db), curr
     else:
         db.add(Attendance(**payload.model_dump()))
     db.commit()
+    emit_business_event(
+        db, "attendance.marked", source="staff", outlet_id=employee.outlet_id,
+        payload={"employee_id": employee.id, "date": str(payload.date), "status": payload.status},
+        severity="medium" if payload.status == "absent" else "low",
+    )
     return {"message": "Attendance recorded"}
 
 
@@ -79,6 +85,11 @@ def schedule_shift(payload: ShiftCreate, db: Session = Depends(get_db), current_
     db.add(shift)
     db.commit()
     db.refresh(shift)
+    emit_business_event(
+        db, "shift.updated", source="staff", outlet_id=employee.outlet_id,
+        payload={"shift_id": shift.id, "employee_id": employee.id, "status": shift.status},
+        severity="low",
+    )
     return {"id": shift.id, "message": "Shift scheduled"}
 
 
@@ -103,9 +114,36 @@ def list_shifts(outlet_id: Optional[int] = None, employee_id: Optional[int] = No
     ]
 
 
+@router.put("/shifts/{shift_id}/status")
+def update_shift_status(
+    shift_id: int,
+    status_value: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if status_value not in ("scheduled", "completed", "missed"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "status_value must be scheduled, completed, or missed")
+    shift = db.query(Shift).filter(Shift.id == shift_id).first()
+    if not shift:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Shift not found")
+    _assert_outlet_access(shift.employee.outlet_id, current_user, db)
+    shift.status = status_value
+    db.commit()
+    emit_business_event(
+        db, "shift.updated", source="staff", outlet_id=shift.employee.outlet_id,
+        payload={"shift_id": shift.id, "employee_id": shift.employee_id, "status": shift.status},
+        severity="medium" if status_value == "missed" else "low",
+    )
+    return {"id": shift.id, "status": shift.status}
+
+
 @router.post("/payroll", status_code=status.HTTP_201_CREATED,
              dependencies=[Depends(require_role("admin", "regional_manager"))])
-def record_payroll(payload: PayrollCreate, db: Session = Depends(get_db)):
+def record_payroll(payload: PayrollCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    employee = db.query(Employee).filter(Employee.id == payload.employee_id).first()
+    if not employee:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
+    _assert_outlet_access(employee.outlet_id, current_user, db)
     net_pay = payload.base_salary + payload.overtime_pay - payload.deductions
     payroll = Payroll(**payload.model_dump(), net_pay=net_pay)
     db.add(payroll)
@@ -197,6 +235,11 @@ def decide_leave_request(leave_id: int, payload: LeaveDecision, db: Session = De
     leave.decided_by = current_user.id
     db.commit()
     db.refresh(leave)
+    emit_business_event(
+        db, "leave.decided", source="staff", outlet_id=leave.employee.outlet_id,
+        payload={"leave_id": leave.id, "employee_id": leave.employee_id, "status": leave.status},
+        severity="low",
+    )
     return LeaveRequestOut(
         id=leave.id, employee_id=leave.employee_id, employee_name=leave.employee.full_name,
         leave_type=leave.leave_type, start_date=leave.start_date, end_date=leave.end_date,

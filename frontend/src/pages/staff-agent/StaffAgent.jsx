@@ -100,7 +100,7 @@ function PerformanceTab({ outletId }) {
   );
 }
 
-function PayrollTab({ outletId }) {
+function PayrollTab({ outletId, employees }) {
   const queryClient = useQueryClient();
   const payrollQ = useQuery({
     queryKey: ["staff", "payroll", outletId],
@@ -124,8 +124,11 @@ function PayrollTab({ outletId }) {
       <GlassCard className="p-5">
         <h2 className="font-semibold text-slate-900 dark:text-white mb-4">Record Payroll</h2>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <input placeholder="Employee ID" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
-            className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2" />
+          <select value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+            className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2">
+            <option value="">Select employee...</option>
+            {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
+          </select>
           <input type="date" placeholder="Month" value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })}
             className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2" />
           <input type="number" placeholder="Base salary" value={form.base_salary} onChange={(e) => setForm({ ...form, base_salary: e.target.value })}
@@ -164,7 +167,7 @@ function PayrollTab({ outletId }) {
   );
 }
 
-function ShiftsTab({ outletId }) {
+function ShiftsTab({ outletId, employees }) {
   const queryClient = useQueryClient();
   const shiftsQ = useQuery({
     queryKey: ["staff", "shifts", outletId],
@@ -180,13 +183,21 @@ function ShiftsTab({ outletId }) {
     },
   });
 
+  const statusMutation = useMutation({
+    mutationFn: ({ id, status }) => staffService.updateShiftStatus(id, status),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["staff"] }),
+  });
+
   return (
     <div className="space-y-5">
       <GlassCard className="p-5">
         <h2 className="font-semibold text-slate-900 dark:text-white mb-4">Schedule a Shift</h2>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <input placeholder="Employee ID" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
-            className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2" />
+          <select value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+            className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2">
+            <option value="">Select employee...</option>
+            {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
+          </select>
           <input type="date" value={form.shift_date} onChange={(e) => setForm({ ...form, shift_date: e.target.value })}
             className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2" />
           <input type="time" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })}
@@ -214,6 +225,21 @@ function ShiftsTab({ outletId }) {
               { key: "start_time", label: "Start" },
               { key: "end_time", label: "End" },
               { key: "status", label: "Status", render: (r) => <StatusBadge label={r.status} tone={r.status === "completed" ? "success" : r.status === "missed" ? "danger" : "info"} /> },
+              {
+                key: "actions", label: "Actions",
+                render: (r) => r.status === "scheduled" && (
+                  <div className="flex gap-1">
+                    <button onClick={() => statusMutation.mutate({ id: r.id, status: "completed" })}
+                      className="text-[10px] font-medium px-2 py-1 rounded border border-emerald-200 dark:border-emerald-500/30 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-500/10">
+                      Complete
+                    </button>
+                    <button onClick={() => statusMutation.mutate({ id: r.id, status: "missed" })}
+                      className="text-[10px] font-medium px-2 py-1 rounded border border-rose-200 dark:border-rose-500/30 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">
+                      Missed
+                    </button>
+                  </div>
+                ),
+              },
             ]}
             rows={shiftsQ.data}
           />
@@ -223,7 +249,7 @@ function ShiftsTab({ outletId }) {
   );
 }
 
-function LeaveTab({ outletId }) {
+function LeaveTab({ outletId, employees }) {
   const queryClient = useQueryClient();
   const leaveQ = useQuery({
     queryKey: ["staff", "leave", outletId],
@@ -251,8 +277,11 @@ function LeaveTab({ outletId }) {
       <GlassCard className="p-5">
         <h2 className="font-semibold text-slate-900 dark:text-white mb-4">Request Leave</h2>
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-          <input placeholder="Employee ID" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
-            className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2" />
+          <select value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+            className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2">
+            <option value="">Select employee...</option>
+            {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
+          </select>
           <select value={form.leave_type} onChange={(e) => setForm({ ...form, leave_type: e.target.value })}
             className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2">
             <option value="casual">Casual</option>
@@ -320,9 +349,15 @@ const TABS = [
 ];
 
 export default function StaffAgent() {
+  const queryClient = useQueryClient();
   const [outletId, setOutletId] = useState("");
   const [tab, setTab] = useState("performance");
   const outletsQ = useQuery({ queryKey: ["outlets", "list"], queryFn: () => outletService.list() });
+  const employeesQ = useQuery({
+    queryKey: ["staff", "employees", outletId],
+    queryFn: () => staffService.listEmployees(outletId || undefined),
+  });
+  const employees = employeesQ.data || [];
 
   return (
     <div className="space-y-6">
@@ -337,14 +372,18 @@ export default function StaffAgent() {
               <option value="">All outlets</option>
               {(outletsQ.data || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </select>
-            <button className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60">
+            <button
+              onClick={() => queryClient.invalidateQueries({ queryKey: ["staff"] })}
+              aria-label="Refresh staff data"
+              className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
               <RefreshCw size={15} />
             </button>
           </>
         }
       />
 
-      <div className="flex bg-slate-100 dark:bg-slate-800/60 rounded-lg p-1 w-fit">
+      <div className="flex flex-wrap bg-slate-100 dark:bg-slate-800/60 rounded-lg p-1 w-fit">
         {TABS.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium transition-all ${tab === t.key ? "bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm" : "text-slate-500 dark:text-slate-400"}`}>
@@ -354,9 +393,9 @@ export default function StaffAgent() {
       </div>
 
       {tab === "performance" && <PerformanceTab outletId={outletId} />}
-      {tab === "payroll" && <PayrollTab outletId={outletId} />}
-      {tab === "shifts" && <ShiftsTab outletId={outletId} />}
-      {tab === "leave" && <LeaveTab outletId={outletId} />}
+      {tab === "payroll" && <PayrollTab outletId={outletId} employees={employees} />}
+      {tab === "shifts" && <ShiftsTab outletId={outletId} employees={employees} />}
+      {tab === "leave" && <LeaveTab outletId={outletId} employees={employees} />}
     </div>
   );
 }

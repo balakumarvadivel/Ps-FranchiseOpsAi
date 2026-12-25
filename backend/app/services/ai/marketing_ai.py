@@ -70,8 +70,11 @@ def segment_customers(db: Session, outlet_id: int | None = None) -> List[dict]:
     return result
 
 
-def budget_optimization_recommendation(db: Session) -> dict | None:
-    campaigns = db.query(MarketingCampaign).filter(MarketingCampaign.status.in_(["active", "completed"])).all()
+def budget_optimization_recommendation(db: Session, allowed_outlet_ids: list[int] | None = None) -> dict | None:
+    query = db.query(MarketingCampaign).filter(MarketingCampaign.status.in_(["active", "completed"]))
+    if allowed_outlet_ids is not None:
+        query = query.filter(MarketingCampaign.outlet_id.in_(allowed_outlet_ids) | MarketingCampaign.outlet_id.is_(None))
+    campaigns = query.all()
     if len(campaigns) < 2:
         return None
 

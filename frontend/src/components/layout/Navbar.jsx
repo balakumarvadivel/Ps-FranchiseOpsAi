@@ -3,13 +3,15 @@ import { useNavigate } from "react-router-dom";
 import { Menu, Search, Bell, Sun, Moon, Sparkles, LogOut, Store, Package, User as UserIcon } from "lucide-react";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
+import { useLiveEvents } from "../../context/LiveEventsContext";
 import { useQuery } from "@tanstack/react-query";
-import { alertService } from "../../services/aiService";
+import { alertService, notificationService } from "../../services/aiService";
 import { searchService } from "../../services/searchService";
 
 export function Navbar({ onMenuClick }) {
   const { dark, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
+  const { status: liveStatus, lastUpdated } = useLiveEvents();
   const navigate = useNavigate();
   const [now, setNow] = useState(new Date());
   const [menuOpen, setMenuOpen] = useState(false);
@@ -40,10 +42,16 @@ export function Navbar({ onMenuClick }) {
   const { data: alerts } = useQuery({
     queryKey: ["alerts", "unread"],
     queryFn: () => alertService.list({ unread_only: true }),
-    refetchInterval: 60000,
+    refetchInterval: liveStatus === "connected" ? false : 60000,
     retry: false,
   });
-  const unreadCount = alerts?.length || 0;
+  const { data: notifications } = useQuery({
+    queryKey: ["notifications", "unread"],
+    queryFn: () => notificationService.list({ unread_only: true }),
+    refetchInterval: liveStatus === "connected" ? false : 60000,
+    retry: false,
+  });
+  const unreadCount = (alerts?.length || 0) + (notifications?.length || 0);
 
   const searchQ = useQuery({
     queryKey: ["search", debouncedTerm],
@@ -115,7 +123,7 @@ export function Navbar({ onMenuClick }) {
             {searchQ.isLoading ? (
               <p className="text-xs text-slate-400 px-2 py-3">Searching...</p>
             ) : !hasResults ? (
-              <p className="text-xs text-slate-400 px-2 py-3">No results for "{debouncedTerm}"</p>
+              <p className="text-xs text-slate-400 px-2 py-3">No results for &ldquo;{debouncedTerm}&rdquo;</p>
             ) : (
               <>
                 {results.outlets.length > 0 && (
@@ -167,6 +175,25 @@ export function Navbar({ onMenuClick }) {
       </div>
 
       <div className="ml-auto flex items-center gap-2 lg:gap-3">
+        <button
+          onClick={() => navigate("/app/agents")}
+          title={lastUpdated ? `Last event: ${lastUpdated.toLocaleTimeString("en-IN")}` : "Real-time stream status"}
+          className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/70"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              liveStatus === "connected"
+                ? "bg-emerald-500 animate-pulse"
+                : liveStatus === "connecting"
+                ? "bg-amber-500"
+                : "bg-slate-400"
+            }`}
+          />
+          <span className="capitalize text-slate-600 dark:text-slate-300">
+            {liveStatus === "connected" ? "Live" : liveStatus === "connecting" ? "Connecting" : "Offline"}
+          </span>
+        </button>
+
         <button
           onClick={() => navigate("/app/intelligence")}
           className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-purple-600 shadow-md shadow-blue-500/25"

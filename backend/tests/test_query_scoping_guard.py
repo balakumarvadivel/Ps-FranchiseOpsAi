@@ -26,7 +26,13 @@ import os
 
 ROUTERS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app", "routers")
 
-SCOPED_MODEL_NAMES = {"Sale", "Customer", "Inventory", "Employee", "Audit", "MarketingCampaign", "Recommendation", "Alert", "AIInsight"}
+SCOPED_MODEL_NAMES = {
+    "Sale", "Customer", "Inventory", "Employee", "Audit", "MarketingCampaign",
+    "Recommendation", "Alert", "AIInsight",
+    "AgentMessage", "AgentCorrelation", "ActionWorkflow", "DecisionAuditLog",
+    "WorkflowInstance", "ApprovalPolicy", "ApprovalRequest",
+    "ActionRecord", "PurchaseOrderDraft",
+}
 
 SCOPE_MARKERS = {"scoped_outlet_ids", "apply_outlet_scope", "_assert_outlet_access"}
 

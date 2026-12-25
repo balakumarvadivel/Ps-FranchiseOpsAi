@@ -11,11 +11,14 @@ import { AIRecommendationCard } from "../../components/ai/AIRecommendationCard";
 import { CardSkeleton, ErrorState, EmptyState } from "../../components/common/States";
 
 import { inventoryService } from "../../services/inventoryService";
+import { useAuth } from "../../context/AuthContext";
 import { compactCurrency } from "../../utils/formatters";
 
 const statusTone = { in_stock: "success", low_stock: "warning", out_of_stock: "danger", overstock: "info" };
 
 export default function InventoryAgent() {
+  const { user } = useAuth();
+  const canManageCatalog = ["admin", "regional_manager"].includes(user?.role);
   const queryClient = useQueryClient();
   const inventoryQ = useQuery({ queryKey: ["inventory", "list"], queryFn: () => inventoryService.list() });
   const reorderQ = useQuery({ queryKey: ["inventory", "reorder"], queryFn: () => inventoryService.reorderAlerts() });
@@ -23,9 +26,23 @@ export default function InventoryAgent() {
   const valueQ = useQuery({ queryKey: ["inventory", "value"], queryFn: () => inventoryService.value() });
   const suppliersQ = useQuery({ queryKey: ["inventory", "suppliers"], queryFn: inventoryService.suppliers });
   const batchesQ = useQuery({ queryKey: ["inventory", "batches", "expiring"], queryFn: () => inventoryService.batches({ expiring_within_days: 30 }) });
+  const slowQ = useQuery({ queryKey: ["inventory", "slow-moving"], queryFn: () => inventoryService.slowMoving() });
 
   const [supplierForm, setSupplierForm] = useState({ name: "", contact_person: "", phone: "", email: "" });
   const [showSupplierForm, setShowSupplierForm] = useState(false);
+  const [editingStock, setEditingStock] = useState({});
+
+  const stockMutation = useMutation({
+    mutationFn: ({ id, quantity }) => inventoryService.updateStock(id, quantity),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      setEditingStock((s) => {
+        const next = { ...s };
+        delete next[vars.id];
+        return next;
+      });
+    },
+  });
 
   const createSupplierMutation = useMutation({
     mutationFn: () => inventoryService.createSupplier(supplierForm),
@@ -49,8 +66,9 @@ export default function InventoryAgent() {
         title="Inventory Agent"
         subtitle="Track stock levels, detect shortages and overstock, and get AI-recommended reorder quantities and transfers."
         actions={
-          <button onClick={() => { inventoryQ.refetch(); reorderQ.refetch(); transferQ.refetch(); }}
-            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60">
+          <button onClick={() => queryClient.invalidateQueries({ queryKey: ["inventory"] })}
+            aria-label="Refresh inventory"
+            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800">
             <RefreshCw size={15} />
           </button>
         }
@@ -80,7 +98,29 @@ export default function InventoryAgent() {
             searchKeys={["product_name"]}
             columns={[
               { key: "product_name", label: "Product", sortable: true },
-              { key: "quantity", label: "Quantity", sortable: true },
+              {
+                key: "quantity", label: "Quantity", sortable: true,
+                render: (r) => (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingStock[r.id] ?? r.quantity}
+                      onChange={(e) => setEditingStock((s) => ({ ...s, [r.id]: e.target.value }))}
+                      className="w-20 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 tabular-nums"
+                    />
+                    {editingStock[r.id] !== undefined && Number(editingStock[r.id]) !== r.quantity && (
+                      <button
+                        onClick={() => stockMutation.mutate({ id: r.id, quantity: Number(editingStock[r.id]) })}
+                        disabled={stockMutation.isPending}
+                        className="text-[11px] font-medium px-2 py-1 rounded-md text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                    )}
+                  </div>
+                ),
+              },
               { key: "reorder_level", label: "Reorder Level", sortable: true },
               { key: "warehouse_status", label: "Status", render: (r) => (
                 <StatusBadge label={r.warehouse_status.replace("_", " ")} tone={statusTone[r.warehouse_status] || "info"} />
@@ -127,14 +167,16 @@ export default function InventoryAgent() {
               <Truck size={16} className="text-blue-500" />
               <h2 className="font-semibold text-slate-900 dark:text-white">Suppliers</h2>
             </div>
-            <button onClick={() => setShowSupplierForm((s) => !s)}
-              className="flex items-center gap-1 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">
-              <Plus size={11} /> Add Supplier
-            </button>
+            {canManageCatalog && (
+              <button onClick={() => setShowSupplierForm((s) => !s)}
+                className="flex items-center gap-1 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">
+                <Plus size={11} /> Add Supplier
+              </button>
+            )}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">Suppliers feeding products into the network</p>
 
-          {showSupplierForm && (
+          {canManageCatalog && showSupplierForm && (
             <div className="grid grid-cols-2 gap-2 mb-4 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
               <input placeholder="Name" value={supplierForm.name} onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })}
                 className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 col-span-2" />
@@ -196,6 +238,29 @@ export default function InventoryAgent() {
           )}
         </GlassCard>
       </div>
+
+      <GlassCard className="p-5">
+        <h2 className="font-semibold text-slate-900 dark:text-white mb-1">Slow-Moving Inventory</h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">Stocked SKUs with 5 or fewer units sold in the last 60 days, sorted by capital tied up</p>
+        {slowQ.isLoading ? <CardSkeleton /> : slowQ.isError ? (
+          <ErrorState message="Couldn't load slow-moving inventory." onRetry={slowQ.refetch} />
+        ) : (slowQ.data || []).length === 0 ? (
+          <EmptyState title="No slow-moving stock detected" />
+        ) : (
+          <DataTable
+            searchKeys={["product_name", "outlet_name", "sku"]}
+            columns={[
+              { key: "product_name", label: "Product", sortable: true },
+              { key: "outlet_name", label: "Outlet", sortable: true },
+              { key: "quantity", label: "On Hand", sortable: true },
+              { key: "units_sold", label: "Sold (60d)", sortable: true },
+              { key: "stock_value", label: "Stock Value", sortable: true, render: (r) => compactCurrency(r.stock_value) },
+              { key: "days_of_cover", label: "Days Cover", sortable: true, render: (r) => r.days_of_cover != null ? `${r.days_of_cover}d` : "No sales" },
+            ]}
+            rows={slowQ.data}
+          />
+        )}
+      </GlassCard>
     </div>
   );
 }

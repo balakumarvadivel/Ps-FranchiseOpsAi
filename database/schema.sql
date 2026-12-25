@@ -410,3 +410,493 @@ INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
 WHERE r.name = 'outlet_manager' AND p.code IN ('outlets.read', 'data.import')
 ON CONFLICT DO NOTHING;
+
+-- ---------------------------------------------------------------------
+-- MULTI-AGENT FRAMEWORK, REAL-TIME EVENTS, CORRELATIONS & WORKFLOWS
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agent_registry (
+    id                        SERIAL PRIMARY KEY,
+    key                       VARCHAR(60) UNIQUE NOT NULL,
+    name                      VARCHAR(120) NOT NULL,
+    responsibility            TEXT NOT NULL,
+    analysis_method           VARCHAR(60) NOT NULL,
+    capabilities_json         JSONB,
+    schedule_minutes          INTEGER DEFAULT 15,
+    timeout_seconds           INTEGER NOT NULL DEFAULT 30,
+    max_retries               INTEGER NOT NULL DEFAULT 2,
+    config_json               JSONB,
+    is_enabled                BOOLEAN NOT NULL DEFAULT TRUE,
+    status                    VARCHAR(30) NOT NULL DEFAULT 'idle',
+    current_task              VARCHAR(255),
+    last_run_at               TIMESTAMPTZ,
+    next_run_at               TIMESTAMPTZ,
+    last_error                TEXT,
+    total_runs                INTEGER NOT NULL DEFAULT 0,
+    successful_runs           INTEGER NOT NULL DEFAULT 0,
+    failed_runs               INTEGER NOT NULL DEFAULT 0,
+    alerts_generated          INTEGER NOT NULL DEFAULT 0,
+    recommendations_generated INTEGER NOT NULL DEFAULT 0,
+    total_duration_ms         NUMERIC(14,2) NOT NULL DEFAULT 0,
+    updated_at                TIMESTAMPTZ DEFAULT now()
+);
+
+-- Safe additive upgrades for databases created before Phase 2 enhancements
+ALTER TABLE agent_registry ADD COLUMN IF NOT EXISTS capabilities_json JSONB;
+ALTER TABLE agent_registry ADD COLUMN IF NOT EXISTS timeout_seconds INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE agent_registry ADD COLUMN IF NOT EXISTS max_retries INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE agent_registry ADD COLUMN IF NOT EXISTS config_json JSONB;
+
+-- Phase 3 safe additive columns for persistent Notification Center
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS severity VARCHAR(20) NOT NULL DEFAULT 'medium';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'unread';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS dedup_key VARCHAR(160);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_notifications_dedup ON notifications(dedup_key);
+CREATE INDEX IF NOT EXISTS idx_notifications_status ON notifications(status);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'uq_notifications_user_dedup_key'
+          AND conrelid = 'notifications'::regclass
+    ) THEN
+        ALTER TABLE notifications
+            ADD CONSTRAINT uq_notifications_user_dedup_key
+            UNIQUE (user_id, dedup_key);
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS agent_events (
+    id             SERIAL PRIMARY KEY,
+    event_id       VARCHAR(64) UNIQUE NOT NULL,
+    dedup_key      VARCHAR(160),
+    event_type     VARCHAR(80) NOT NULL,
+    source         VARCHAR(80) NOT NULL,
+    outlet_id      INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    correlation_id VARCHAR(64) NOT NULL,
+    depth          INTEGER NOT NULL DEFAULT 0,
+    severity       VARCHAR(20) NOT NULL DEFAULT 'low',
+    payload_json   JSONB,
+    status         VARCHAR(20) NOT NULL DEFAULT 'pending',
+    created_at     TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_agent_events_type ON agent_events(event_type);
+CREATE INDEX IF NOT EXISTS idx_agent_events_dedup ON agent_events(dedup_key);
+CREATE INDEX IF NOT EXISTS idx_agent_events_corr ON agent_events(correlation_id);
+
+CREATE TABLE IF NOT EXISTS agent_executions (
+    id                      SERIAL PRIMARY KEY,
+    agent_key               VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE CASCADE,
+    trigger_type            VARCHAR(30) NOT NULL,
+    correlation_id          VARCHAR(64) NOT NULL,
+    event_id                INTEGER REFERENCES agent_events(id) ON DELETE SET NULL,
+    outlet_id               INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    status                  VARCHAR(20) NOT NULL DEFAULT 'running',
+    attempt                 INTEGER NOT NULL DEFAULT 1,
+    started_at              TIMESTAMPTZ DEFAULT now(),
+    finished_at             TIMESTAMPTZ,
+    duration_ms             NUMERIC(12,2) NOT NULL DEFAULT 0,
+    summary                 TEXT,
+    analysis_method         VARCHAR(60),
+    alerts_created          INTEGER NOT NULL DEFAULT 0,
+    recommendations_created INTEGER NOT NULL DEFAULT 0,
+    messages_sent           INTEGER NOT NULL DEFAULT 0,
+    error_message           TEXT,
+    logs_json               JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_agent_exec_agent ON agent_executions(agent_key, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_exec_corr ON agent_executions(correlation_id);
+
+CREATE TABLE IF NOT EXISTS agent_messages (
+    id                    SERIAL PRIMARY KEY,
+    event_id              VARCHAR(64) NOT NULL,
+    correlation_id        VARCHAR(64) NOT NULL,
+    source_agent          VARCHAR(60) NOT NULL,
+    target_agent          VARCHAR(60) NOT NULL,
+    outlet_id             INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    event_type            VARCHAR(80) NOT NULL,
+    severity              VARCHAR(20) NOT NULL DEFAULT 'medium',
+    analysis_method       VARCHAR(60) NOT NULL,
+    evidence_json         JSONB,
+    recommended_next_step TEXT,
+    created_at            TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_agent_msg_corr ON agent_messages(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_agent_msg_outlet ON agent_messages(outlet_id);
+
+CREATE TABLE IF NOT EXISTS agent_correlations (
+    id                 SERIAL PRIMARY KEY,
+    correlation_id     VARCHAR(64) NOT NULL,
+    outlet_id          INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    title              VARCHAR(255) NOT NULL,
+    severity           VARCHAR(20) NOT NULL DEFAULT 'high',
+    signals_json       JSONB,
+    explanation        TEXT NOT NULL,
+    recommended_action TEXT NOT NULL,
+    analysis_method    VARCHAR(60) NOT NULL DEFAULT 'deterministic_rules',
+    status             VARCHAR(20) NOT NULL DEFAULT 'open',
+    created_at         TIMESTAMPTZ DEFAULT now(),
+    resolved_at        TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_agent_corr_outlet ON agent_correlations(outlet_id);
+
+CREATE TABLE IF NOT EXISTS action_workflows (
+    id                SERIAL PRIMARY KEY,
+    correlation_id    VARCHAR(64) NOT NULL,
+    source_agent      VARCHAR(60) NOT NULL,
+    outlet_id         INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    action_type       VARCHAR(60) NOT NULL,
+    title             VARCHAR(255) NOT NULL,
+    description       TEXT,
+    evidence_json     JSONB,
+    priority          VARCHAR(20) NOT NULL DEFAULT 'medium',
+    requires_approval BOOLEAN NOT NULL DEFAULT TRUE,
+    status            VARCHAR(30) NOT NULL DEFAULT 'pending_approval',
+    assigned_role     VARCHAR(50) NOT NULL DEFAULT 'regional_manager',
+    due_date          DATE,
+    decided_by        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decided_at        TIMESTAMPTZ,
+    decision_notes    TEXT,
+    created_at        TIMESTAMPTZ DEFAULT now(),
+    updated_at        TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_action_wf_status ON action_workflows(status);
+CREATE INDEX IF NOT EXISTS idx_action_wf_outlet ON action_workflows(outlet_id);
+
+CREATE TABLE IF NOT EXISTS integration_sources (
+    id           SERIAL PRIMARY KEY,
+    key          VARCHAR(60) UNIQUE NOT NULL,
+    name         VARCHAR(120) NOT NULL,
+    category     VARCHAR(50) NOT NULL,
+    status       VARCHAR(30) NOT NULL DEFAULT 'not_connected',
+    last_sync_at TIMESTAMPTZ,
+    config_hint  TEXT,
+    updated_at   TIMESTAMPTZ DEFAULT now()
+);
+
+-- ---------------------------------------------------------------------
+-- PHASE 4.1: STRUCTURED RECOMMENDATIONS & APPEND-ONLY AUDIT LEDGER
+-- ---------------------------------------------------------------------
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS source_agent VARCHAR(60);
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS source_execution_id INTEGER REFERENCES agent_executions(id) ON DELETE SET NULL;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS correlation_id VARCHAR(64);
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS analysis_method VARCHAR(60);
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS severity VARCHAR(20);
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS confidence NUMERIC(5,2);
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS expected_impact TEXT;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS estimated_cost NUMERIC(14,2);
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS risk_class VARCHAR(30) NOT NULL DEFAULT 'approval_required';
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS recommended_action_type VARCHAR(60);
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS evidence_json JSONB;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS review_at TIMESTAMPTZ;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS superseded_by_id INTEGER REFERENCES recommendations(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_recommendations_source_agent ON recommendations(source_agent);
+CREATE INDEX IF NOT EXISTS idx_recommendations_correlation ON recommendations(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_recommendations_severity ON recommendations(severity);
+
+CREATE TABLE IF NOT EXISTS recommendation_sources (
+    id                SERIAL PRIMARY KEY,
+    recommendation_id INTEGER NOT NULL REFERENCES recommendations(id) ON DELETE CASCADE,
+    agent_key         VARCHAR(60) NOT NULL,
+    execution_id      INTEGER REFERENCES agent_executions(id) ON DELETE SET NULL,
+    message_id        INTEGER REFERENCES agent_messages(id) ON DELETE SET NULL,
+    evidence_json     JSONB,
+    created_at        TIMESTAMPTZ DEFAULT now(),
+    CONSTRAINT uq_rec_source_agent_exec UNIQUE (recommendation_id, agent_key, execution_id)
+);
+CREATE INDEX IF NOT EXISTS idx_rec_sources_rec ON recommendation_sources(recommendation_id);
+CREATE INDEX IF NOT EXISTS idx_rec_sources_agent ON recommendation_sources(agent_key);
+
+CREATE TABLE IF NOT EXISTS decision_audit_log (
+    id             SERIAL PRIMARY KEY,
+    correlation_id VARCHAR(64),
+    outlet_id      INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    actor_user_id  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_type     VARCHAR(20) NOT NULL DEFAULT 'system',
+    actor_label    VARCHAR(150) NOT NULL,
+    entity_type    VARCHAR(50) NOT NULL,
+    entity_id      INTEGER NOT NULL,
+    event_name     VARCHAR(80) NOT NULL,
+    from_state     VARCHAR(40),
+    to_state       VARCHAR(40),
+    reason         TEXT,
+    metadata_json  JSONB,
+    created_at     TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_log_corr ON decision_audit_log(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_audit_log_outlet ON decision_audit_log(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON decision_audit_log(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_log_created ON decision_audit_log(created_at DESC);
+
+-- ---------------------------------------------------------------------
+-- PHASE 4.2: REUSABLE WORKFLOW ENGINE
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS workflow_definitions (
+    id                 SERIAL PRIMARY KEY,
+    key                VARCHAR(80) NOT NULL,
+    name               VARCHAR(160) NOT NULL,
+    description        TEXT,
+    version            INTEGER NOT NULL DEFAULT 1,
+    category           VARCHAR(60) NOT NULL DEFAULT 'operations',
+    configuration_json JSONB,
+    is_active          BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at         TIMESTAMPTZ DEFAULT now(),
+    updated_at         TIMESTAMPTZ DEFAULT now(),
+    CONSTRAINT uq_wf_def_key_version UNIQUE (key, version)
+);
+CREATE INDEX IF NOT EXISTS idx_wf_def_key ON workflow_definitions(key);
+CREATE INDEX IF NOT EXISTS idx_wf_def_category ON workflow_definitions(category);
+
+CREATE TABLE IF NOT EXISTS workflow_steps (
+    id                     SERIAL PRIMARY KEY,
+    workflow_definition_id INTEGER NOT NULL REFERENCES workflow_definitions(id) ON DELETE CASCADE,
+    step_key               VARCHAR(80) NOT NULL,
+    name                   VARCHAR(160) NOT NULL,
+    step_type              VARCHAR(50) NOT NULL,
+    configuration_json     JSONB,
+    sequence               INTEGER NOT NULL DEFAULT 1,
+    timeout_seconds        INTEGER NOT NULL DEFAULT 30,
+    retry_limit            INTEGER NOT NULL DEFAULT 1,
+    next_step_key          VARCHAR(80),
+    CONSTRAINT uq_wf_step_def_key UNIQUE (workflow_definition_id, step_key)
+);
+CREATE INDEX IF NOT EXISTS idx_wf_steps_def ON workflow_steps(workflow_definition_id);
+
+CREATE TABLE IF NOT EXISTS workflow_instances (
+    id                     SERIAL PRIMARY KEY,
+    workflow_definition_id INTEGER NOT NULL REFERENCES workflow_definitions(id) ON DELETE RESTRICT,
+    recommendation_id      INTEGER REFERENCES recommendations(id) ON DELETE SET NULL,
+    outlet_id              INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    correlation_id         VARCHAR(64) NOT NULL,
+    idempotency_key        VARCHAR(160) UNIQUE,
+    initiated_by           INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    status                 VARCHAR(20) NOT NULL DEFAULT 'draft',
+    current_step           VARCHAR(80),
+    input_data_json        JSONB,
+    result_data_json       JSONB,
+    error_details          TEXT,
+    version                INTEGER NOT NULL DEFAULT 1,
+    started_at             TIMESTAMPTZ,
+    completed_at           TIMESTAMPTZ,
+    paused_at              TIMESTAMPTZ,
+    expires_at             TIMESTAMPTZ,
+    created_at             TIMESTAMPTZ DEFAULT now(),
+    updated_at             TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_wf_inst_def ON workflow_instances(workflow_definition_id);
+CREATE INDEX IF NOT EXISTS idx_wf_inst_rec ON workflow_instances(recommendation_id);
+CREATE INDEX IF NOT EXISTS idx_wf_inst_outlet ON workflow_instances(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_wf_inst_corr ON workflow_instances(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_wf_inst_status ON workflow_instances(status);
+
+CREATE TABLE IF NOT EXISTS workflow_step_executions (
+    id                   SERIAL PRIMARY KEY,
+    workflow_instance_id INTEGER NOT NULL REFERENCES workflow_instances(id) ON DELETE CASCADE,
+    workflow_step_id     INTEGER NOT NULL REFERENCES workflow_steps(id) ON DELETE CASCADE,
+    step_key             VARCHAR(80) NOT NULL,
+    status               VARCHAR(20) NOT NULL DEFAULT 'pending',
+    attempt_number       INTEGER NOT NULL DEFAULT 1,
+    input_data_json      JSONB,
+    output_data_json     JSONB,
+    error_details        TEXT,
+    started_at           TIMESTAMPTZ,
+    completed_at         TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_wf_step_exec_inst ON workflow_step_executions(workflow_instance_id);
+CREATE INDEX IF NOT EXISTS idx_wf_step_exec_step ON workflow_step_executions(workflow_step_id);
+
+-- ---------------------------------------------------------------------
+-- PHASE 4.3: HUMAN APPROVAL ENGINE
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS approval_policies (
+    id                       SERIAL PRIMARY KEY,
+    name                     VARCHAR(160) NOT NULL,
+    description              TEXT,
+    request_type             VARCHAR(60) NOT NULL,
+    outlet_id                INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    minimum_amount           NUMERIC(14,2),
+    maximum_amount           NUMERIC(14,2),
+    risk_class               VARCHAR(30) NOT NULL DEFAULT 'approval_required',
+    required_approval_levels INTEGER NOT NULL DEFAULT 1,
+    approver_roles_json      JSONB NOT NULL,
+    sla_hours                INTEGER NOT NULL DEFAULT 48,
+    escalation_after_hours   INTEGER NOT NULL DEFAULT 168,
+    is_active                BOOLEAN NOT NULL DEFAULT TRUE,
+    version                  INTEGER NOT NULL DEFAULT 1,
+    created_by               INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at               TIMESTAMPTZ DEFAULT now(),
+    updated_at               TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_approval_policies_type ON approval_policies(request_type);
+CREATE INDEX IF NOT EXISTS idx_approval_policies_outlet ON approval_policies(outlet_id);
+
+CREATE TABLE IF NOT EXISTS approval_requests (
+    id                         SERIAL PRIMARY KEY,
+    request_number             VARCHAR(40) UNIQUE NOT NULL,
+    title                      VARCHAR(255) NOT NULL,
+    description                TEXT,
+    request_type               VARCHAR(60) NOT NULL,
+    recommendation_id          INTEGER REFERENCES recommendations(id) ON DELETE SET NULL,
+    workflow_instance_id       INTEGER REFERENCES workflow_instances(id) ON DELETE SET NULL,
+    workflow_step_execution_id INTEGER REFERENCES workflow_step_executions(id) ON DELETE SET NULL,
+    requested_by               INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    outlet_id                  INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    correlation_id             VARCHAR(64),
+    risk_class                 VARCHAR(30) NOT NULL DEFAULT 'approval_required',
+    severity                   VARCHAR(20) NOT NULL DEFAULT 'medium',
+    estimated_cost             NUMERIC(14,2),
+    currency                   VARCHAR(10) NOT NULL DEFAULT 'INR',
+    approval_policy_id         INTEGER REFERENCES approval_policies(id) ON DELETE SET NULL,
+    policy_snapshot_json       JSONB,
+    payload_snapshot_json      JSONB,
+    status                     VARCHAR(30) NOT NULL DEFAULT 'draft',
+    current_approval_level     INTEGER NOT NULL DEFAULT 1,
+    required_approval_levels   INTEGER NOT NULL DEFAULT 1,
+    idempotency_key            VARCHAR(160) UNIQUE,
+    version                    INTEGER NOT NULL DEFAULT 1,
+    due_at                     TIMESTAMPTZ,
+    expires_at                 TIMESTAMPTZ,
+    submitted_at               TIMESTAMPTZ,
+    escalated_at               TIMESTAMPTZ,
+    completed_at               TIMESTAMPTZ,
+    created_at                 TIMESTAMPTZ DEFAULT now(),
+    updated_at                 TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_approval_req_type ON approval_requests(request_type);
+CREATE INDEX IF NOT EXISTS idx_approval_req_status ON approval_requests(status);
+CREATE INDEX IF NOT EXISTS idx_approval_req_outlet ON approval_requests(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_approval_req_wf ON approval_requests(workflow_instance_id);
+CREATE INDEX IF NOT EXISTS idx_approval_req_rec ON approval_requests(recommendation_id);
+CREATE INDEX IF NOT EXISTS idx_approval_req_corr ON approval_requests(correlation_id);
+
+CREATE TABLE IF NOT EXISTS approval_decisions (
+    id                  SERIAL PRIMARY KEY,
+    approval_request_id INTEGER NOT NULL REFERENCES approval_requests(id) ON DELETE CASCADE,
+    approval_level      INTEGER NOT NULL,
+    decision            VARCHAR(30) NOT NULL,
+    decided_by          INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    comments            TEXT,
+    previous_status     VARCHAR(30) NOT NULL,
+    new_status          VARCHAR(30) NOT NULL,
+    decided_at          TIMESTAMPTZ DEFAULT now(),
+    CONSTRAINT uq_approval_decision_replay UNIQUE (approval_request_id, approval_level, decided_by, decision)
+);
+CREATE INDEX IF NOT EXISTS idx_approval_dec_req ON approval_decisions(approval_request_id);
+
+CREATE TABLE IF NOT EXISTS approval_assignments (
+    id                  SERIAL PRIMARY KEY,
+    approval_request_id INTEGER NOT NULL REFERENCES approval_requests(id) ON DELETE CASCADE,
+    approval_level      INTEGER NOT NULL,
+    assigned_role       VARCHAR(50) NOT NULL,
+    assigned_user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    status              VARCHAR(20) NOT NULL DEFAULT 'active',
+    assigned_by         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    assigned_at         TIMESTAMPTZ DEFAULT now(),
+    completed_at        TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_approval_assign_req ON approval_assignments(approval_request_id);
+CREATE INDEX IF NOT EXISTS idx_approval_assign_user ON approval_assignments(assigned_user_id);
+
+-- ---------------------------------------------------------------------
+-- PHASE 4.4: SAFE ACTION EXECUTION ENGINE
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS action_records (
+    id                                SERIAL PRIMARY KEY,
+    outlet_id                         INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    action_type                       VARCHAR(60) NOT NULL,
+    title                             VARCHAR(255) NOT NULL,
+    description                       TEXT,
+    source_recommendation_id          INTEGER REFERENCES recommendations(id) ON DELETE SET NULL,
+    source_workflow_instance_id       INTEGER REFERENCES workflow_instances(id) ON DELETE SET NULL,
+    source_workflow_step_execution_id INTEGER REFERENCES workflow_step_executions(id) ON DELETE SET NULL,
+    approval_request_id               INTEGER REFERENCES approval_requests(id) ON DELETE SET NULL,
+    requester_id                      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    correlation_id                    VARCHAR(64) NOT NULL,
+    status                            VARCHAR(30) NOT NULL DEFAULT 'draft',
+    risk_class                        VARCHAR(20) NOT NULL DEFAULT 'medium',
+    requires_approval                 BOOLEAN NOT NULL DEFAULT TRUE,
+    estimated_cost                    NUMERIC(14,2),
+    payload_json                      JSONB NOT NULL,
+    payload_hash                      VARCHAR(64) NOT NULL,
+    policy_snapshot_json              JSONB,
+    approval_snapshot_json            JSONB,
+    compensation_data_json            JSONB,
+    manual_intervention_required      BOOLEAN NOT NULL DEFAULT FALSE,
+    manual_intervention_reason        TEXT,
+    idempotency_key                   VARCHAR(160) UNIQUE,
+    version                           INTEGER NOT NULL DEFAULT 1,
+    approved_at                       TIMESTAMPTZ,
+    started_at                        TIMESTAMPTZ,
+    completed_at                      TIMESTAMPTZ,
+    expires_at                        TIMESTAMPTZ,
+    created_at                        TIMESTAMPTZ DEFAULT now(),
+    updated_at                        TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_action_rec_outlet ON action_records(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_action_rec_type ON action_records(action_type);
+CREATE INDEX IF NOT EXISTS idx_action_rec_status ON action_records(status);
+CREATE INDEX IF NOT EXISTS idx_action_rec_hash ON action_records(payload_hash);
+CREATE INDEX IF NOT EXISTS idx_action_rec_corr ON action_records(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_action_rec_wf ON action_records(source_workflow_instance_id);
+CREATE INDEX IF NOT EXISTS idx_action_rec_apr ON action_records(approval_request_id);
+CREATE INDEX IF NOT EXISTS idx_action_rec_src_rec ON action_records(source_recommendation_id);
+
+CREATE TABLE IF NOT EXISTS action_executions (
+    id                       SERIAL PRIMARY KEY,
+    action_id                INTEGER NOT NULL REFERENCES action_records(id) ON DELETE CASCADE,
+    attempt_number           INTEGER NOT NULL DEFAULT 1,
+    executor_type            VARCHAR(30) NOT NULL DEFAULT 'execute',
+    execution_status         VARCHAR(30) NOT NULL DEFAULT 'running',
+    input_snapshot_json      JSONB,
+    result_json              JSONB,
+    verification_result_json JSONB,
+    error_code               VARCHAR(60),
+    error_details            TEXT,
+    worker_id                VARCHAR(64) NOT NULL,
+    idempotency_ref          VARCHAR(160),
+    duration_ms              NUMERIC(12,2) NOT NULL DEFAULT 0,
+    compensation_ref_id      INTEGER REFERENCES action_executions(id) ON DELETE SET NULL,
+    started_at               TIMESTAMPTZ DEFAULT now(),
+    completed_at             TIMESTAMPTZ,
+    CONSTRAINT uq_action_exec_attempt UNIQUE (action_id, attempt_number, executor_type)
+);
+CREATE INDEX IF NOT EXISTS idx_action_exec_action ON action_executions(action_id);
+
+CREATE TABLE IF NOT EXISTS action_execution_logs (
+    id            SERIAL PRIMARY KEY,
+    action_id     INTEGER NOT NULL REFERENCES action_records(id) ON DELETE CASCADE,
+    execution_id  INTEGER REFERENCES action_executions(id) ON DELETE SET NULL,
+    event_name    VARCHAR(80) NOT NULL,
+    actor_type    VARCHAR(20) NOT NULL DEFAULT 'system',
+    actor_label   VARCHAR(150) NOT NULL,
+    message       TEXT NOT NULL,
+    metadata_json JSONB,
+    created_at    TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_action_logs_action ON action_execution_logs(action_id);
+CREATE INDEX IF NOT EXISTS idx_action_logs_event ON action_execution_logs(event_name);
+
+CREATE TABLE IF NOT EXISTS purchase_order_drafts (
+    id                         SERIAL PRIMARY KEY,
+    po_number                  VARCHAR(40) UNIQUE NOT NULL,
+    outlet_id                  INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+    supplier_id                INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+    action_record_id           INTEGER REFERENCES action_records(id) ON DELETE SET NULL,
+    workflow_instance_id       INTEGER REFERENCES workflow_instances(id) ON DELETE SET NULL,
+    status                     VARCHAR(40) NOT NULL DEFAULT 'draft_approved_internal',
+    currency                   VARCHAR(10) NOT NULL DEFAULT 'INR',
+    total_cost                 NUMERIC(14,2) NOT NULL DEFAULT 0,
+    items_json                 JSONB NOT NULL,
+    notes                      TEXT,
+    external_submission_status VARCHAR(40) NOT NULL DEFAULT 'not_connected',
+    created_by                 INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_by_request_id     INTEGER REFERENCES approval_requests(id) ON DELETE SET NULL,
+    created_at                 TIMESTAMPTZ DEFAULT now(),
+    updated_at                 TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_po_drafts_outlet ON purchase_order_drafts(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_po_drafts_action ON purchase_order_drafts(action_record_id);
