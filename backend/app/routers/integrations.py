@@ -659,21 +659,42 @@ async def receive_webhook(
 ):
     """
     HMAC-SHA256 authenticated inbound webhook receiver (not JWT-authenticated).
-    Enforces byte size limit, timestamp freshness, constant-time HMAC validation,
-    and replay/idempotency uniqueness before dispatching allowlisted events.
+    Enforces bounded streaming byte size limit, timestamp freshness, constant-time
+    HMAC validation, and replay/idempotency uniqueness before dispatching allowlisted events.
     """
     conn = db.query(IntegrationConnector).filter(
         IntegrationConnector.id == connector_id,
     ).first()
     if not conn:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook connector not found")
-
-    raw_body = await request.body()
-    if len(raw_body) > MAX_WEBHOOK_PAYLOAD_BYTES:
+    if conn.auth_method != "hmac_sha256_env":
         raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"Payload exceeds maximum allowed size of {MAX_WEBHOOK_PAYLOAD_BYTES} bytes",
+            status.HTTP_400_BAD_REQUEST,
+            "Connector is not configured for HMAC-SHA256 inbound webhooks.",
         )
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_WEBHOOK_PAYLOAD_BYTES:
+                raise HTTPException(
+                    status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    f"Payload exceeds maximum allowed size of {MAX_WEBHOOK_PAYLOAD_BYTES} bytes",
+                )
+        except ValueError:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid Content-Length header")
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_WEBHOOK_PAYLOAD_BYTES:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                f"Payload exceeds maximum allowed size of {MAX_WEBHOOK_PAYLOAD_BYTES} bytes",
+            )
+        chunks.append(chunk)
+    raw_body = b"".join(chunks)
 
     try:
         ev, outcome = ingest_webhook_event(

@@ -17,22 +17,32 @@ Implemented providers:
                            reports `not_connected` until real vendor credentials &
                            endpoint are configured).
 """
+import base64
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
 
+import httpcore
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+# Prevent httpx/httpcore from logging full outbound URLs (which may contain query
+# tokens) at INFO level in production logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 from app.config import settings
 from app.services.connector_security import (
+    MAX_RESPONSE_BYTES,
     ConnectorSecurityError,
     mask_url_for_display,
     resolve_credential_ref,
-    resolve_redirect_url,
-    validate_outbound_url,
+    resolve_redirect_and_validate,
+    safe_origin,
+    validate_and_resolve_outbound_url,
 )
 
 DEFAULT_HTTP_TIMEOUT_SECONDS = 10.0
@@ -40,6 +50,14 @@ MAX_HTTP_TIMEOUT_SECONDS = 30.0
 MAX_REDIRECT_HOPS = 3
 MAX_RETRY_ATTEMPTS = 2
 ALLOWED_HTTP_METHODS = frozenset({"GET", "POST", "HEAD"})
+_BLOCKED_CUSTOM_HEADERS = frozenset({
+    "host", "content-length", "transfer-encoding", "connection",
+    "te", "upgrade", "keep-alive", "proxy-authorization", "cookie",
+})
+_SENSITIVE_REDIRECT_HEADERS = frozenset({
+    "authorization", "proxy-authorization", "cookie", "x-api-key",
+    "x-auth-token", "apikey", "api-key",
+})
 
 
 # --- Normalized External Entity Contracts -----------------------------------
@@ -193,7 +211,12 @@ class BaseConnectorAdapter:
         elif auth_method == "api_key_header_env":
             key = resolve_credential_ref(cred_refs.get("api_key"))
             header_name = str(config.get("auth_header_name") or "X-API-Key").strip()
-            if key and header_name.lower() not in ("host", "content-length"):
+            if (
+                key
+                and header_name
+                and not any(ch in header_name for ch in ("\r", "\n", ":"))
+                and header_name.lower() not in _BLOCKED_CUSTOM_HEADERS
+            ):
                 headers[header_name] = key
         return headers
 
@@ -226,6 +249,146 @@ class BaseConnectorAdapter:
         )
 
 
+class _PinnedIPNetworkBackend(httpcore.SyncBackend):
+    """
+    `httpcore` network backend that pins outbound TCP connections strictly to
+    the pre-validated IP literal list produced by `validate_and_resolve_outbound_url`.
+
+    Because `httpcore` still receives the original hostname on its origin object,
+    TLS SNI, TLS certificate hostname verification, and HTTP `Host` header all
+    remain bound to the original hostname while ZERO second DNS lookup occurs
+    at connect time (eliminating DNS rebinding TOCTOU).
+    """
+
+    def __init__(self, expected_host: str, approved_ips: list[str]) -> None:
+        super().__init__()
+        self._expected_host = expected_host.strip().lower().rstrip(".")
+        self._approved_ips = list(approved_ips)
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: Optional[float] = None,
+        local_address: Optional[str] = None,
+        socket_options: Optional[Any] = None,
+    ) -> httpcore.NetworkStream:
+        normalized_host = host.strip().lower().rstrip(".")
+        if normalized_host != self._expected_host:
+            raise httpcore.ConnectError(
+                f"Pinned transport refused unexpected host '{normalized_host}'."
+            )
+        if not self._approved_ips:
+            raise httpcore.ConnectError("No approved IP addresses available for pinned connection.")
+
+        last_exc: Optional[Exception] = None
+        for ip_literal in self._approved_ips:
+            try:
+                return super().connect_tcp(
+                    ip_literal,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout, OSError) as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        raise httpcore.ConnectError("Failed to connect to any approved IP address.")
+
+
+def _build_pinned_client(
+    *,
+    expected_host: str,
+    approved_ips: list[str],
+    timeout_seconds: float,
+) -> httpx.Client:
+    """
+    Builds a per-hop isolated `httpx.Client` with:
+    - TLS verification strictly enabled (`verify=True`, never disabled).
+    - Proxy environment vars ignored (`trust_env=False`) to prevent SSRF bypass.
+    - Automatic redirects disabled (`follow_redirects=False`).
+    - TCP connections pinned to `approved_ips` via `_PinnedIPNetworkBackend`.
+    """
+    backend = _PinnedIPNetworkBackend(expected_host, approved_ips)
+    transport = httpx.HTTPTransport(verify=True, trust_env=False, retries=0)
+    # Replace the underlying pool with an identical pool bound to our pinned backend.
+    transport._pool = httpcore.ConnectionPool(
+        ssl_context=transport._pool._ssl_context,
+        max_connections=2,
+        max_keepalive_connections=0,
+        http1=True,
+        http2=False,
+        retries=0,
+        network_backend=backend,
+    )
+    return httpx.Client(
+        timeout=timeout_seconds,
+        follow_redirects=False,
+        trust_env=False,
+        verify=True,
+        transport=transport,
+    )
+
+
+def _strip_sensitive_headers_for_redirect(
+    headers: dict[str, str],
+    extra_sensitive: Optional[set[str]] = None,
+) -> dict[str, str]:
+    extra = {h.lower() for h in (extra_sensitive or set())}
+    return {
+        k: v
+        for k, v in headers.items()
+        if (
+            k.lower() not in _SENSITIVE_REDIRECT_HEADERS
+            and k.lower() not in extra
+            and "secret" not in k.lower()
+            and "token" not in k.lower()
+            and "api-key" not in k.lower()
+        )
+    }
+
+
+def _read_bounded_response(resp: httpx.Response, max_bytes: int = MAX_RESPONSE_BYTES) -> tuple[Optional[bytes], Optional[str]]:
+    """Reads a streaming response body up to `max_bytes`, failing closed if exceeded."""
+    content_length = resp.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > max_bytes:
+                return None, f"Upstream response exceeds max allowed size ({max_bytes} bytes)."
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in resp.iter_bytes():
+        total += len(chunk)
+        if total > max_bytes:
+            return None, f"Upstream response exceeds max allowed size ({max_bytes} bytes)."
+        chunks.append(chunk)
+    return b"".join(chunks), None
+
+
+def _parse_bounded_timeout(raw: Any) -> float:
+    if raw is None:
+        return DEFAULT_HTTP_TIMEOUT_SECONDS
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_HTTP_TIMEOUT_SECONDS
+    return max(1.0, min(val, MAX_HTTP_TIMEOUT_SECONDS))
+
+
+def _parse_bounded_retries(raw: Any, default: int = 1) -> int:
+    if raw is None:
+        return max(0, min(default, MAX_RETRY_ATTEMPTS))
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return max(0, min(default, MAX_RETRY_ATTEMPTS))
+    return max(0, min(val, MAX_RETRY_ATTEMPTS))
+
+
 def _safe_http_request(
     *,
     method: str,
@@ -234,27 +397,32 @@ def _safe_http_request(
     params: Optional[dict[str, Any]] = None,
     json_body: Optional[dict[str, Any]] = None,
     allowed_hosts: Optional[list[str]] = None,
+    auth_header_name: Optional[str] = None,
     timeout_seconds: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
     max_retries: int = MAX_RETRY_ATTEMPTS,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
     allow_insecure_http: bool = False,
     allow_private_network: bool = False,
 ) -> tuple[Optional[httpx.Response], Optional[str], Optional[str], float]:
     """
     Executes an outbound HTTP request with:
-    - SSRF validation before the initial request AND on every redirect hop.
-    - Explicit method allowlist and bounded timeout/retries.
-    - Basic 429 / 5xx retry handling (without blind loops).
+    - Single-shot DNS validation + IP-pinned TCP transport (eliminates DNS rebinding TOCTOU).
+    - Full TLS certificate verification & SNI preserved against the original hostname.
+    - `trust_env=False` (no proxy env-var bypass) and isolated per-hop connection pool.
+    - Redirect target SSRF revalidation + cross-origin credential header stripping.
+    - Streaming bounded response size (`MAX_RESPONSE_BYTES`).
+    - Explicit method allowlist, bounded timeout/retries, and masked error messages.
     """
     verb = method.upper()
     if verb not in ALLOWED_HTTP_METHODS:
         return None, "invalid_method", f"HTTP method '{verb}' is not allowed.", 0.0
 
-    bounded_timeout = max(1.0, min(float(timeout_seconds), MAX_HTTP_TIMEOUT_SECONDS))
-    bounded_retries = max(0, min(int(max_retries), MAX_RETRY_ATTEMPTS))
+    bounded_timeout = _parse_bounded_timeout(timeout_seconds)
+    bounded_retries = _parse_bounded_retries(max_retries, default=MAX_RETRY_ATTEMPTS)
     t0 = time.perf_counter()
 
     try:
-        current_url = validate_outbound_url(
+        init_url, init_host, _init_port, init_ips = validate_and_resolve_outbound_url(
             url,
             allowed_hosts=allowed_hosts,
             allow_insecure_http=allow_insecure_http,
@@ -263,51 +431,91 @@ def _safe_http_request(
     except ConnectorSecurityError as exc:
         return None, "ssrf_blocked", str(exc), round((time.perf_counter() - t0) * 1000, 2)
 
+    extra_sensitive = {auth_header_name.strip().lower()} if auth_header_name else set()
     last_err: Optional[str] = None
     last_cat: Optional[str] = None
 
-    with httpx.Client(timeout=bounded_timeout, follow_redirects=False) as client:
-        for attempt in range(bounded_retries + 1):
-            req_url = current_url
-            try:
-                for _hop in range(MAX_REDIRECT_HOPS + 1):
-                    resp = client.request(verb, req_url, headers=headers, params=params, json=json_body)
-                    if resp.status_code in (301, 302, 303, 307, 308):
-                        loc = resp.headers.get("location")
-                        try:
-                            req_url = resolve_redirect_url(
-                                req_url,
-                                loc or "",
-                                allowed_hosts=allowed_hosts,
-                                allow_insecure_http=allow_insecure_http,
-                                allow_private_network=allow_private_network,
+    for attempt in range(bounded_retries + 1):
+        req_url, req_host, req_ips = init_url, init_host, init_ips
+        req_headers = dict(headers)
+        req_method = verb
+        req_params = params
+        req_json = json_body
+        prev_origin = safe_origin(req_url)
+
+        try:
+            for _hop in range(MAX_REDIRECT_HOPS + 1):
+                with _build_pinned_client(
+                    expected_host=req_host,
+                    approved_ips=req_ips,
+                    timeout_seconds=bounded_timeout,
+                ) as client:
+                    with client.stream(req_method, req_url, headers=req_headers, params=req_params, json=req_json) as stream_resp:
+                        status_code = stream_resp.status_code
+                        if status_code in (301, 302, 303, 307, 308):
+                            loc = stream_resp.headers.get("location")
+                            try:
+                                next_url, next_host, _next_port, next_ips = resolve_redirect_and_validate(
+                                    req_url,
+                                    loc or "",
+                                    allowed_hosts=allowed_hosts,
+                                    allow_insecure_http=allow_insecure_http,
+                                    allow_private_network=allow_private_network,
+                                )
+                            except ConnectorSecurityError as sec_exc:
+                                return None, "ssrf_redirect_blocked", str(sec_exc), round((time.perf_counter() - t0) * 1000, 2)
+
+                            next_origin = safe_origin(next_url)
+                            if next_origin != prev_origin or (prev_origin[0] == "https" and next_origin[0] == "http"):
+                                req_headers = _strip_sensitive_headers_for_redirect(req_headers, extra_sensitive)
+                            if status_code == 303 and req_method not in ("GET", "HEAD"):
+                                req_method = "GET"
+                                req_json = None
+                            req_url, req_host, req_ips = next_url, next_host, next_ips
+                            prev_origin = next_origin
+                            req_params = None
+                            redirected = True
+                        else:
+                            body_bytes, size_err = _read_bounded_response(stream_resp, max_response_bytes)
+                            if size_err is not None:
+                                return None, "response_too_large", size_err, round((time.perf_counter() - t0) * 1000, 2)
+                            resp = httpx.Response(
+                                status_code=status_code,
+                                headers=stream_resp.headers,
+                                content=body_bytes or b"",
+                                request=stream_resp.request,
                             )
-                        except ConnectorSecurityError as sec_exc:
-                            return None, "ssrf_redirect_blocked", str(sec_exc), round((time.perf_counter() - t0) * 1000, 2)
-                        params = None  # query already carried by redirect target if applicable
-                        continue
-                    break
-                else:
-                    return None, "too_many_redirects", f"Exceeded {MAX_REDIRECT_HOPS} redirect hops.", round((time.perf_counter() - t0) * 1000, 2)
-
-                if resp.status_code == 429 and attempt < bounded_retries:
-                    retry_after = min(float(resp.headers.get("Retry-After", "0.2") or 0.2), 1.0)
-                    time.sleep(retry_after)
-                    last_cat, last_err = "rate_limited", f"HTTP 429 from {mask_url_for_display(req_url)}"
+                            redirected = False
+                if redirected:
                     continue
-                if resp.status_code >= 500 and attempt < bounded_retries:
-                    time.sleep(0.15 * (attempt + 1))
-                    last_cat, last_err = "upstream_5xx", f"HTTP {resp.status_code} from {mask_url_for_display(req_url)}"
-                    continue
+                break
+            else:
+                return None, "too_many_redirects", f"Exceeded {MAX_REDIRECT_HOPS} redirect hops.", round((time.perf_counter() - t0) * 1000, 2)
 
-                return resp, None, None, round((time.perf_counter() - t0) * 1000, 2)
-            except httpx.TimeoutException as exc:
-                last_cat, last_err = "timeout", f"Request timed out after {bounded_timeout}s: {exc}"
-            except httpx.RequestError as exc:
-                last_cat, last_err = "network_error", f"Network error contacting {mask_url_for_display(req_url)}: {type(exc).__name__}"
+            if resp.status_code == 429 and attempt < bounded_retries:
+                try:
+                    retry_after = min(max(0.0, float(resp.headers.get("Retry-After", "0.2") or 0.2)), 1.0)
+                except ValueError:
+                    retry_after = 0.2
+                time.sleep(retry_after)
+                last_cat, last_err = "rate_limited", f"HTTP 429 from {mask_url_for_display(req_url)}"
+                continue
+            if resp.status_code >= 500 and attempt < bounded_retries:
+                time.sleep(0.15 * (attempt + 1))
+                last_cat, last_err = "upstream_5xx", f"HTTP {resp.status_code} from {mask_url_for_display(req_url)}"
+                continue
 
-            if attempt < bounded_retries:
-                time.sleep(0.1 * (attempt + 1))
+            return resp, None, None, round((time.perf_counter() - t0) * 1000, 2)
+        except httpx.TimeoutException:
+            # Do not echo raw exception text (it can include URL query parameters).
+            last_cat = "timeout"
+            last_err = f"Request to {mask_url_for_display(req_url)} timed out after {bounded_timeout}s."
+        except httpx.RequestError as exc:
+            last_cat = "network_error"
+            last_err = f"Network error contacting {mask_url_for_display(req_url)}: {type(exc).__name__}"
+
+        if attempt < bounded_retries:
+            time.sleep(0.1 * (attempt + 1))
 
     return None, last_cat or "request_failed", last_err or "Outbound request failed.", round((time.perf_counter() - t0) * 1000, 2)
 
@@ -326,15 +534,27 @@ class GenericRestAdapter(BaseConnectorAdapter):
     config_fields = ("base_url", "health_path", "sync_paths", "allowed_hosts", "auth_header_name", "timeout_seconds", "max_retries")
     external_vendor_status = "real_transport"
 
-    def _build_auth(self, auth_method: str, config: dict[str, Any], cred_refs: dict[str, str]) -> tuple[dict[str, str], Optional[tuple[str, str]]]:
+    def _build_auth(
+        self,
+        auth_method: str,
+        config: dict[str, Any],
+        cred_refs: dict[str, str],
+    ) -> tuple[dict[str, str], Optional[str]]:
         headers = self.build_auth_headers(auth_method, config, cred_refs)
-        basic_auth = None
         if auth_method == "basic_env":
             u = resolve_credential_ref(cred_refs.get("username"))
             p = resolve_credential_ref(cred_refs.get("password"))
-            if u and p:
-                basic_auth = (u, p)
-        return headers, basic_auth
+            if not (u and p):
+                return headers, "Basic auth username/password credential references are missing or unset in environment."
+            tok = base64.b64encode(f"{u}:{p}".encode("utf-8")).decode("ascii")
+            headers["Authorization"] = f"Basic {tok}"
+        elif auth_method == "bearer_env" and "Authorization" not in headers:
+            return headers, "Bearer token credential reference is missing or unset in environment."
+        elif auth_method == "api_key_header_env":
+            header_name = str(config.get("auth_header_name") or "X-API-Key").strip()
+            if header_name not in headers:
+                return headers, "API key credential reference is missing or unset in environment."
+        return headers, None
 
     def test_connection(
         self,
@@ -358,36 +578,23 @@ class GenericRestAdapter(BaseConnectorAdapter):
             health_path = "/" + health_path
         url = base_url.rstrip("/") + health_path
         allowed_hosts = config.get("allowed_hosts") if isinstance(config.get("allowed_hosts"), list) else None
-        headers, basic_auth = self._build_auth(auth_method, config, cred_refs)
-        if basic_auth:
-            import base64
-            tok = base64.b64encode(f"{basic_auth[0]}:{basic_auth[1]}".encode("utf-8")).decode("ascii")
-            headers["Authorization"] = f"Basic {tok}"
-
-        if auth_method == "bearer_env" and "Authorization" not in headers:
+        headers, cred_err = self._build_auth(auth_method, config, cred_refs)
+        if cred_err:
             return AdapterCheckResult(
                 success=False,
                 health_status="not_configured",
                 error_category="missing_credential",
-                diagnostic_summary="Bearer token credential reference is missing or unset in environment.",
+                diagnostic_summary=cred_err,
             )
-        if auth_method == "api_key_header_env":
-            header_name = str(config.get("auth_header_name") or "X-API-Key").strip()
-            if header_name not in headers:
-                return AdapterCheckResult(
-                    success=False,
-                    health_status="not_configured",
-                    error_category="missing_credential",
-                    diagnostic_summary="API key credential reference is missing or unset in environment.",
-                )
 
         resp, err_cat, err_msg, duration_ms = _safe_http_request(
             method="GET",
             url=url,
             headers=headers,
             allowed_hosts=allowed_hosts,
-            timeout_seconds=float(config.get("timeout_seconds") or DEFAULT_HTTP_TIMEOUT_SECONDS),
-            max_retries=int(config.get("max_retries") or 1),
+            auth_header_name=str(config.get("auth_header_name") or "X-API-Key").strip(),
+            timeout_seconds=_parse_bounded_timeout(config.get("timeout_seconds")),
+            max_retries=_parse_bounded_retries(config.get("max_retries"), default=1),
             allow_insecure_http=allow_insecure_http,
             allow_private_network=allow_private_network,
         )
@@ -432,11 +639,11 @@ class GenericRestAdapter(BaseConnectorAdapter):
             path = "/" + path
         url = base_url.rstrip("/") + path
         allowed_hosts = config.get("allowed_hosts") if isinstance(config.get("allowed_hosts"), list) else None
-        headers, basic_auth = self._build_auth(auth_method, config, cred_refs)
-        if basic_auth:
-            import base64
-            tok = base64.b64encode(f"{basic_auth[0]}:{basic_auth[1]}".encode("utf-8")).decode("ascii")
-            headers["Authorization"] = f"Basic {tok}"
+        headers, cred_err = self._build_auth(auth_method, config, cred_refs)
+        if cred_err:
+            return AdapterSyncPayload(
+                success=False, error_category="missing_credential", error_summary=cred_err,
+            )
         params = {"cursor": cursor} if cursor else None
 
         resp, err_cat, err_msg, duration_ms = _safe_http_request(
@@ -445,8 +652,9 @@ class GenericRestAdapter(BaseConnectorAdapter):
             headers=headers,
             params=params,
             allowed_hosts=allowed_hosts,
-            timeout_seconds=float(config.get("timeout_seconds") or DEFAULT_HTTP_TIMEOUT_SECONDS),
-            max_retries=int(config.get("max_retries") or 1),
+            auth_header_name=str(config.get("auth_header_name") or "X-API-Key").strip(),
+            timeout_seconds=_parse_bounded_timeout(config.get("timeout_seconds")),
+            max_retries=_parse_bounded_retries(config.get("max_retries"), default=1),
             allow_insecure_http=allow_insecure_http,
             allow_private_network=allow_private_network,
         )

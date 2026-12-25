@@ -13,16 +13,20 @@ Reusable orchestration layer over the persistent Phase 4.7 integration models:
   (NEVER bypasses Phase 4.3 human approvals or Phase 4.4 action validation).
 - Append-only `DecisionAuditLog` recording + commit-before-broadcast WS events.
 """
+import hashlib
 import json
 import logging
+import struct
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from pydantic import ValidationError
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -72,6 +76,7 @@ CONNECTOR_TRANSITIONS: dict[str, frozenset[str]] = {
 
 CONFLICT_POLICIES = frozenset({"internal_wins_newer", "external_wins", "skip_existing"})
 ALLOWED_CREDENTIAL_SLOTS = frozenset({"api_token", "api_key", "webhook_secret", "username", "password"})
+MAX_EVENT_RETRY_ATTEMPTS = 5
 
 _sync_locks_guard = threading.Lock()
 _sync_locks: dict[int, threading.Lock] = {}
@@ -85,6 +90,19 @@ class ConnectorConflictError(ConnectorError):
     """State transition or concurrency conflict."""
 
 
+def connector_advisory_lock_key(connector_id: int) -> int:
+    """
+    Computes a deterministic signed 64-bit PostgreSQL advisory lock key for a
+    connector using BLAKE2b with a domain-specific namespace prefix.
+    Distinct from `scheduler.py` job lock IDs (460000101–460000103).
+    """
+    digest = hashlib.blake2b(
+        f"franchiseops:connector_sync:{int(connector_id)}".encode("utf-8"),
+        digest_size=8,
+    ).digest()
+    return struct.unpack(">q", digest)[0]
+
+
 def _get_connector_lock(connector_id: int) -> threading.Lock:
     with _sync_locks_guard:
         lk = _sync_locks.get(connector_id)
@@ -92,6 +110,75 @@ def _get_connector_lock(connector_id: int) -> threading.Lock:
             lk = threading.Lock()
             _sync_locks[connector_id] = lk
         return lk
+
+
+@contextmanager
+def acquire_connector_lock(db: Session, connector_id: int) -> Iterator[bool]:
+    """
+    Acquires a non-blocking per-connector mutual-exclusion lock.
+
+    - **PostgreSQL**: acquires an intra-process fast-path `threading.Lock` AND a
+      cluster-wide session advisory lock (`pg_try_advisory_lock`) on a **dedicated
+      AUTOCOMMIT connection** checked out from the engine. No database transaction
+      is held open across long-running external HTTP calls, and `pg_advisory_unlock`
+      always executes on the exact same connection that acquired the lock. If the
+      connection is lost unexpectedly, PostgreSQL releases the session lock
+      automatically and no stuck in-memory lock flag remains.
+    - **SQLite**: uses the process-local `threading.Lock` fallback only. This
+      protects concurrent threads inside one worker process and does NOT provide
+      multi-worker distributed locking in production.
+    """
+    local_lock = _get_connector_lock(connector_id)
+    if not local_lock.acquire(blocking=False):
+        yield False
+        return
+
+    lock_conn = None
+    pg_locked = False
+    is_pg = False
+    lock_key = connector_advisory_lock_key(connector_id)
+
+    try:
+        bind = db.get_bind()
+        is_pg = bind.dialect.name == "postgresql"
+        if is_pg:
+            lock_conn = bind.connect().execution_options(isolation_level="AUTOCOMMIT")
+            pg_locked = bool(
+                lock_conn.execute(
+                    text("SELECT pg_try_advisory_lock(:key)"),
+                    {"key": lock_key},
+                ).scalar()
+            )
+            if not pg_locked:
+                yield False
+                return
+        yield True
+    finally:
+        try:
+            if is_pg and pg_locked and lock_conn is not None:
+                lock_conn.execute(
+                    text("SELECT pg_advisory_unlock(:key)"),
+                    {"key": lock_key},
+                )
+        except Exception:
+            logger.warning(
+                "Could not explicitly release PG advisory lock %d for connector %d "
+                "(PostgreSQL releases session locks automatically when the connection closes).",
+                lock_key,
+                connector_id,
+            )
+            if lock_conn is not None:
+                try:
+                    lock_conn.invalidate()
+                except Exception:
+                    logger.debug("Ignoring invalidate error on already-closed PG lock connection.")
+        finally:
+            if lock_conn is not None:
+                try:
+                    lock_conn.close()
+                except Exception:
+                    logger.debug("Ignoring close error on already-closed PG lock connection.")
+            local_lock.release()
 
 
 def _utc_now() -> datetime:
@@ -463,11 +550,10 @@ def run_connection_test(
     allow_insecure_http: bool = False,
     allow_private_network: bool = False,
 ) -> ConnectorHealthCheck:
-    lock = _get_connector_lock(connector.id)
-    if not lock.acquire(blocking=False):
-        raise ConnectorConflictError("Another health check or sync is already running for this connector.")
+    with acquire_connector_lock(db, connector.id) as acquired:
+        if not acquired:
+            raise ConnectorConflictError("Another health check or sync is already running for this connector.")
 
-    try:
         adapter = get_adapter(connector.provider_type)
         cred_refs = _cred_ref_map(connector)
         corr_id = uuid.uuid4().hex
@@ -552,8 +638,6 @@ def run_connection_test(
             correlation_id=corr_id,
         )
         return hc
-    finally:
-        lock.release()
 
 
 def _upsert_product_record(
@@ -655,198 +739,256 @@ def run_connector_sync(
         raise ConnectorError(f"Unsupported conflict_policy '{conflict_policy}'. Allowed: {sorted(CONFLICT_POLICIES)}")
 
     corr_id = uuid.uuid4().hex
-    lock = _get_connector_lock(connector.id)
-    if not lock.acquire(blocking=False):
-        skipped = ConnectorSyncRun(
-            connector_id=connector.id,
-            entity_type=entity_type,
-            sync_mode=sync_mode,
-            status="skipped_locked",
-            conflict_policy=conflict_policy,
-            correlation_id=corr_id,
-            triggered_by=actor_user_id,
-            completed_at=_utc_now(),
-            duration_ms=Decimal("0"),
-            error_summary="Skipped because another sync/check holds the connector lock.",
-        )
-        db.add(skipped)
-        db.commit()
-        db.refresh(skipped)
-        return skipped
+    with acquire_connector_lock(db, connector.id) as acquired:
+        if not acquired:
+            skipped = ConnectorSyncRun(
+                connector_id=connector.id,
+                entity_type=entity_type,
+                sync_mode=sync_mode,
+                status="skipped_locked",
+                conflict_policy=conflict_policy,
+                correlation_id=corr_id,
+                triggered_by=actor_user_id,
+                completed_at=_utc_now(),
+                duration_ms=Decimal("0"),
+                error_summary="Skipped because another sync/check holds the connector lock.",
+            )
+            db.add(skipped)
+            db.commit()
+            db.refresh(skipped)
+            return skipped
 
-    t0 = time.perf_counter()
-    try:
-        adapter = get_adapter(connector.provider_type)
-        cp = db.query(ConnectorSyncCheckpoint).filter(
-            ConnectorSyncCheckpoint.connector_id == connector.id,
-            ConnectorSyncCheckpoint.entity_type == entity_type,
-        ).first()
-        cursor = cp.cursor_value if (cp and sync_mode == "incremental") else None
+        t0 = time.perf_counter()
+        run: Optional[ConnectorSyncRun] = None
+        try:
+            adapter = get_adapter(connector.provider_type)
+            cp = db.query(ConnectorSyncCheckpoint).filter(
+                ConnectorSyncCheckpoint.connector_id == connector.id,
+                ConnectorSyncCheckpoint.entity_type == entity_type,
+            ).first()
+            cursor = cp.cursor_value if (cp and sync_mode == "incremental") else None
 
-        run = ConnectorSyncRun(
-            connector_id=connector.id,
-            entity_type=entity_type,
-            sync_mode=sync_mode,
-            status="running",
-            conflict_policy=conflict_policy,
-            correlation_id=corr_id,
-            triggered_by=actor_user_id,
-        )
-        db.add(run)
-        db.commit()
-        db.refresh(run)
+            run = ConnectorSyncRun(
+                connector_id=connector.id,
+                entity_type=entity_type,
+                sync_mode=sync_mode,
+                status="running",
+                conflict_policy=conflict_policy,
+                correlation_id=corr_id,
+                triggered_by=actor_user_id,
+            )
+            db.add(run)
+            db.commit()
+            db.refresh(run)
 
-        _publish_after_commit(
-            "connector.sync_started",
-            {"connector_id": connector.id, "sync_run_id": run.id, "entity_type": entity_type, "sync_mode": sync_mode},
-            outlet_id=connector.outlet_id,
-            correlation_id=corr_id,
-        )
+            _publish_after_commit(
+                "connector.sync_started",
+                {"connector_id": connector.id, "sync_run_id": run.id, "entity_type": entity_type, "sync_mode": sync_mode},
+                outlet_id=connector.outlet_id,
+                correlation_id=corr_id,
+            )
 
-        fetched = adapter.fetch_records(
-            entity_type=entity_type,
-            config=connector.config_json or {},
-            auth_method=connector.auth_method,
-            cred_refs=_cred_ref_map(connector),
-            cursor=cursor,
-            allow_insecure_http=allow_insecure_http,
-            allow_private_network=allow_private_network,
-        )
+            fetched = adapter.fetch_records(
+                entity_type=entity_type,
+                config=connector.config_json or {},
+                auth_method=connector.auth_method,
+                cred_refs=_cred_ref_map(connector),
+                cursor=cursor,
+                allow_insecure_http=allow_insecure_http,
+                allow_private_network=allow_private_network,
+            )
 
-        if not fetched.success:
-            run.status = "failed"
-            run.error_count = 1
-            run.error_summary = fetched.error_summary or fetched.error_category or "Sync fetch failed."
-            connector.failure_count = (connector.failure_count or 0) + 1
-            connector.last_failed_at = _utc_now()
-            if connector.status != "draft":
-                connector.status = "degraded"
-            connector.health_status = "unhealthy"
-        else:
-            run.records_discovered = len(fetched.records)
-            errors: list[str] = []
-            for raw in fetched.records:
-                try:
-                    if entity_type == "products":
-                        parsed = NormalizedProduct.model_validate(raw)
-                        outcome = _upsert_product_record(db, parsed, conflict_policy)
-                    elif entity_type == "inventory":
-                        parsed_inv = NormalizedInventory.model_validate(raw)
-                        outcome = _upsert_inventory_record(db, connector, parsed_inv, conflict_policy)
-                    else:
-                        # Validated passthrough count for contract entities without mutating unknown tables
-                        outcome = "skipped"
-                    if outcome == "created":
-                        run.records_created += 1
-                    elif outcome == "updated":
-                        run.records_updated += 1
-                    else:
-                        run.records_skipped += 1
-                except (ValidationError, ValueError) as exc:
-                    run.records_rejected += 1
-                    run.error_count += 1
-                    if len(errors) < 5:
-                        errors.append(str(exc)[:200])
-
-            if run.error_count > 0 and (run.records_created + run.records_updated + run.records_skipped) > 0:
-                run.status = "partially_completed"
-                run.error_summary = "; ".join(errors)
-            elif run.error_count > 0:
+            if not fetched.success:
                 run.status = "failed"
-                run.error_summary = "; ".join(errors)
+                run.error_count = 1
+                run.error_summary = fetched.error_summary or fetched.error_category or "Sync fetch failed."
+                connector.failure_count = (connector.failure_count or 0) + 1
+                connector.last_failed_at = _utc_now()
+                if connector.status != "draft":
+                    connector.status = "degraded"
+                connector.health_status = "unhealthy"
             else:
-                run.status = "completed"
-                connector.failure_count = 0
-                connector.health_status = "healthy"
-                if connector.status in ("configured", "connected", "degraded", "disconnected"):
-                    connector.status = "connected"
-                connector.last_connected_at = _utc_now()
+                run.records_discovered = len(fetched.records)
+                errors: list[str] = []
+                for raw in fetched.records:
+                    try:
+                        if entity_type == "products":
+                            parsed = NormalizedProduct.model_validate(raw)
+                            outcome = _upsert_product_record(db, parsed, conflict_policy)
+                        elif entity_type == "inventory":
+                            parsed_inv = NormalizedInventory.model_validate(raw)
+                            outcome = _upsert_inventory_record(db, connector, parsed_inv, conflict_policy)
+                        else:
+                            # Validated passthrough count for contract entities without mutating unknown tables
+                            outcome = "skipped"
+                        if outcome == "created":
+                            run.records_created += 1
+                        elif outcome == "updated":
+                            run.records_updated += 1
+                        else:
+                            run.records_skipped += 1
+                    except (ValidationError, ValueError) as exc:
+                        run.records_rejected += 1
+                        run.error_count += 1
+                        if len(errors) < 5:
+                            errors.append(str(exc)[:200])
 
-            now = _utc_now()
-            connector.last_sync_at = now
-            if cp is None:
-                cp = ConnectorSyncCheckpoint(
-                    connector_id=connector.id,
-                    entity_type=entity_type,
-                    cursor_value=fetched.next_cursor,
-                    last_synced_at=now,
-                    last_sync_run_id=run.id,
-                )
-                db.add(cp)
-            else:
-                if fetched.next_cursor is not None:
-                    cp.cursor_value = fetched.next_cursor
-                cp.last_synced_at = now
-                cp.last_sync_run_id = run.id
+                now = _utc_now()
+                if run.error_count > 0 and (run.records_created + run.records_updated + run.records_skipped) > 0:
+                    run.status = "partially_completed"
+                    run.error_summary = "; ".join(errors)
+                elif run.error_count > 0:
+                    run.status = "failed"
+                    run.error_summary = "; ".join(errors)
+                else:
+                    run.status = "completed"
+                    connector.failure_count = 0
+                    connector.health_status = "healthy"
+                    if connector.status in ("configured", "connected", "degraded", "disconnected"):
+                        connector.status = "connected"
+                    connector.last_connected_at = now
 
-        run.completed_at = _utc_now()
-        run.duration_ms = Decimal(str(round((time.perf_counter() - t0) * 1000, 2)))
+                connector.last_sync_at = now
+                # Advance incremental cursor ONLY when all records in the page succeeded
+                # (`completed`), preventing silent data loss of rejected/failed items.
+                if cp is None:
+                    cp = ConnectorSyncCheckpoint(
+                        connector_id=connector.id,
+                        entity_type=entity_type,
+                        cursor_value=fetched.next_cursor if run.status == "completed" else None,
+                        last_synced_at=now if run.status == "completed" else None,
+                        last_sync_run_id=run.id,
+                    )
+                    db.add(cp)
+                else:
+                    if run.status == "completed" and fetched.next_cursor is not None:
+                        cp.cursor_value = fetched.next_cursor
+                    if run.status == "completed":
+                        cp.last_synced_at = now
+                    cp.last_sync_run_id = run.id
 
-        record_audit_event(
-            db,
-            entity_type="integration_connector",
-            entity_id=connector.id,
-            event_name=f"connector.sync_{run.status}",
-            actor_type="user" if actor_user_id else "system",
-            actor_label=f"user:{actor_user_id}" if actor_user_id else "system",
-            actor_user_id=actor_user_id,
-            outlet_id=connector.outlet_id,
-            correlation_id=corr_id,
-            metadata={
-                "sync_run_id": run.id,
-                "entity_type": entity_type,
-                "discovered": run.records_discovered,
-                "created": run.records_created,
-                "updated": run.records_updated,
-                "skipped": run.records_skipped,
-                "rejected": run.records_rejected,
-            },
-        )
-        db.commit()
-        db.refresh(run)
+            run.completed_at = _utc_now()
+            run.duration_ms = Decimal(str(round((time.perf_counter() - t0) * 1000, 2)))
 
-        _publish_after_commit(
-            f"connector.sync_{run.status}",
-            {
-                "connector_id": connector.id,
-                "sync_run_id": run.id,
-                "entity_type": entity_type,
-                "status": run.status,
-                "records_created": run.records_created,
-                "records_updated": run.records_updated,
-                "records_rejected": run.records_rejected,
-            },
-            outlet_id=connector.outlet_id,
-            correlation_id=corr_id,
-        )
-        return run
-    finally:
-        lock.release()
+            record_audit_event(
+                db,
+                entity_type="integration_connector",
+                entity_id=connector.id,
+                event_name=f"connector.sync_{run.status}",
+                actor_type="user" if actor_user_id else "system",
+                actor_label=f"user:{actor_user_id}" if actor_user_id else "system",
+                actor_user_id=actor_user_id,
+                outlet_id=connector.outlet_id,
+                correlation_id=corr_id,
+                metadata={
+                    "sync_run_id": run.id,
+                    "entity_type": entity_type,
+                    "discovered": run.records_discovered,
+                    "created": run.records_created,
+                    "updated": run.records_updated,
+                    "skipped": run.records_skipped,
+                    "rejected": run.records_rejected,
+                },
+            )
+            db.commit()
+            db.refresh(run)
+
+            _publish_after_commit(
+                f"connector.sync_{run.status}",
+                {
+                    "connector_id": connector.id,
+                    "sync_run_id": run.id,
+                    "entity_type": entity_type,
+                    "status": run.status,
+                    "records_created": run.records_created,
+                    "records_updated": run.records_updated,
+                    "records_rejected": run.records_rejected,
+                },
+                outlet_id=connector.outlet_id,
+                correlation_id=corr_id,
+            )
+            return run
+        except BaseException as exc:
+            # Ensure partial DB writes are rolled back and the run never stays stuck
+            # in 'running' state after an exception or cancellation.
+            db.rollback()
+            if run is not None and run.id is not None:
+                try:
+                    failed_run = db.query(ConnectorSyncRun).filter(ConnectorSyncRun.id == run.id).first()
+                    if failed_run is not None and failed_run.status == "running":
+                        failed_run.status = "failed"
+                        failed_run.error_count = (failed_run.error_count or 0) + 1
+                        failed_run.error_summary = f"Sync aborted due to unexpected error: {type(exc).__name__}"
+                        failed_run.completed_at = _utc_now()
+                        failed_run.duration_ms = Decimal(str(round((time.perf_counter() - t0) * 1000, 2)))
+                        db.commit()
+                except Exception:
+                    db.rollback()
+                    logger.exception("Failed to mark aborted sync run %s as failed", run.id)
+            raise
 
 
 def recover_interrupted_syncs(db: Session) -> int:
-    """Marks any sync runs left in 'running' state after a crash/restart as failed."""
-    stuck = db.query(ConnectorSyncRun).filter(ConnectorSyncRun.status == "running").all()
-    if not stuck:
+    """
+    Marks any sync runs left in 'running' state after a crash/restart as failed.
+    Each recovery update is re-checked and committed *while holding that
+    connector's lock* so:
+    - The PostgreSQL advisory lock is never released before commit completes.
+    - Another worker cannot acquire the connector lock before recovery commits.
+    - A commit failure on one connector rolls back only that connector and never
+      corrupts or rolls back earlier committed recoveries.
+    - Connectors whose lock is actively held by a live worker are skipped.
+    """
+    candidates = (
+        db.query(ConnectorSyncRun.id, ConnectorSyncRun.connector_id)
+        .filter(ConnectorSyncRun.status == "running")
+        .order_by(ConnectorSyncRun.id.asc())
+        .all()
+    )
+    if not candidates:
         return 0
     now = _utc_now()
-    for run in stuck:
-        run.status = "failed"
-        run.error_count = (run.error_count or 0) + 1
-        run.error_summary = "Recovered after server restart while sync was in progress."
-        run.completed_at = now
-        record_audit_event(
-            db,
-            entity_type="integration_connector",
-            entity_id=run.connector_id,
-            event_name="connector.sync_recovered_failed",
-            actor_type="system",
-            actor_label="scheduler_recovery",
-            correlation_id=run.correlation_id,
-            metadata={"sync_run_id": run.id},
-        )
-    db.commit()
-    return len(stuck)
+    recovered = 0
+    for run_id, connector_id in candidates:
+        with acquire_connector_lock(db, connector_id) as acquired:
+            if not acquired:
+                # Active worker still holds this connector's advisory/local lock.
+                continue
+            try:
+                run = (
+                    db.query(ConnectorSyncRun)
+                    .filter(
+                        ConnectorSyncRun.id == run_id,
+                        ConnectorSyncRun.status == "running",
+                    )
+                    .first()
+                )
+                if run is None:
+                    continue
+                run.status = "failed"
+                run.error_count = (run.error_count or 0) + 1
+                run.error_summary = "Recovered after server restart while sync was in progress."
+                run.completed_at = now
+                record_audit_event(
+                    db,
+                    entity_type="integration_connector",
+                    entity_id=run.connector_id,
+                    event_name="connector.sync_recovered_failed",
+                    actor_type="system",
+                    actor_label="scheduler_recovery",
+                    correlation_id=run.correlation_id,
+                    metadata={"sync_run_id": run.id},
+                )
+                db.commit()
+                recovered += 1
+            except Exception:
+                db.rollback()
+                logger.exception(
+                    "Failed to recover interrupted sync run %s for connector %s",
+                    run_id,
+                    connector_id,
+                )
+    return recovered
 
 
 def _dispatch_connector_event(db: Session, ev: ConnectorEvent, connector: IntegrationConnector) -> tuple[bool, Optional[str], Optional[str]]:
@@ -1013,6 +1155,15 @@ def ingest_webhook_event(
             ConnectorEvent.idempotency_key == idem_key,
         ).first()
         if existing:
+            db.add(ConnectorDeliveryAttempt(
+                connector_event_id=existing.id,
+                attempt_number=(existing.attempt_count or 1) + 1,
+                outcome="duplicate",
+                duration_ms=Decimal(str(round((time.perf_counter() - t0) * 1000, 2))),
+            ))
+            existing.attempt_count = (existing.attempt_count or 1) + 1
+            db.commit()
+            db.refresh(existing)
             return existing, "duplicate"
         raise
     db.refresh(ev)
@@ -1063,6 +1214,10 @@ def retry_failed_event(
         raise ConnectorConflictError(f"Only 'failed' connector events can be retried (current: '{ev.status}').")
     if not ev.signature_valid or not ev.timestamp_valid:
         raise ConnectorConflictError("Rejected/unverified webhook events cannot be replayed.")
+    if (ev.attempt_count or 1) >= MAX_EVENT_RETRY_ATTEMPTS:
+        raise ConnectorConflictError(
+            f"Event reached maximum retry attempts ({MAX_EVENT_RETRY_ATTEMPTS})."
+        )
 
     connector = db.query(IntegrationConnector).filter(IntegrationConnector.id == ev.connector_id).first()
     if not connector or not connector.is_enabled:

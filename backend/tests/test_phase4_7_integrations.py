@@ -391,11 +391,14 @@ def test_generic_rest_connection_redirect_ssrf_sync_and_recovery(client, auth_he
         assert prod_run.status == "partially_completed"
         assert prod_run.records_created == 1
         assert prod_run.records_rejected == 1
+        # Hardening invariant: cursor must NOT advance on partially_completed runs
+        # so rejected records remain observable and retriable on the next sync.
         cp = db.query(ConnectorSyncCheckpoint).filter(
             ConnectorSyncCheckpoint.connector_id == conn.id,
             ConnectorSyncCheckpoint.entity_type == "products",
         ).first()
-        assert cp is not None and cp.cursor_value == "cursor-page-2"
+        assert cp is not None and cp.cursor_value is None
+        assert cp.last_sync_run_id == prod_run.id
 
         # Seed existing inventory row, run stale inventory sync -> skipped under internal_wins_newer
         prod = db.query(Product).filter(Product.sku == "SYNC-SKU-001").first()
