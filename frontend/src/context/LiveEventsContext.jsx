@@ -35,7 +35,7 @@ export function LiveEventsProvider({ children }) {
           // Catch up any domain changes missed while disconnected.
           [
             "agents", "alerts", "notifications", "recommendations",
-            "approvals", "actions", "workflows", "audit-trail",
+            "approvals", "actions", "workflows", "audit-trail", "integrations",
             "outlets", "sales", "inventory", "staff", "marketing", "audits", "ai",
           ].forEach((key) => {
             queryClient.invalidateQueries({ queryKey: [key] });
@@ -141,6 +141,13 @@ export function LiveEventsProvider({ children }) {
       }
       if (type.startsWith("audit.")) {
         queryClient.invalidateQueries({ queryKey: ["audits"] });
+      }
+      if (type.startsWith("connector.")) {
+        queryClient.invalidateQueries({ queryKey: ["integrations"] });
+        queryClient.invalidateQueries({ queryKey: ["audit-trail"] });
+        if (type === "connector.sync_completed" || type === "connector.sync_partially_completed") {
+          queryClient.invalidateQueries({ queryKey: ["inventory"] });
+        }
       }
     });
 

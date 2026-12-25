@@ -32,6 +32,7 @@ SCOPED_MODEL_NAMES = {
     "AgentMessage", "AgentCorrelation", "ActionWorkflow", "DecisionAuditLog",
     "WorkflowInstance", "ApprovalPolicy", "ApprovalRequest",
     "ActionRecord", "PurchaseOrderDraft",
+    "IntegrationConnector", "ConnectorEvent",
 }
 
 SCOPE_MARKERS = {"scoped_outlet_ids", "apply_outlet_scope", "_assert_outlet_access"}

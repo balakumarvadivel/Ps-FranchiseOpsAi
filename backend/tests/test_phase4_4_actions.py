@@ -111,7 +111,7 @@ def test_registry_validation_and_unknown_fields_blocked(client, auth_headers, db
     oid = _create_outlet(client, auth_headers, "Reg Outlet", "REG-44", "South")
     _, _, inv, _, _ = _seed_domain_fixtures(db, oid, "reg")
 
-    # Registry metadata lists all 5 grounded actions
+    # Registry metadata lists all 6 grounded actions (Phase 4.7 added email_notification)
     meta = client.get("/api/v1/actions/registry", headers=auth_headers)
     assert meta.status_code == 200
     types = {m["action_type"] for m in meta.json()}
@@ -120,6 +120,7 @@ def test_registry_validation_and_unknown_fields_blocked(client, auth_headers, db
         "staff_shift_assignment",
         "recommendation_status_update",
         "internal_notification",
+        "email_notification",
         "purchase_order_draft",
     }
 

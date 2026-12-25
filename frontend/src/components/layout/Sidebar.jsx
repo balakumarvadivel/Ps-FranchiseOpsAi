@@ -1,7 +1,7 @@
 import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard, Store, Boxes, Users, Megaphone, ShieldCheck, Brain,
-  Lightbulb, FileBarChart, Settings, Sparkles, X, Zap, UploadCloud, UserCog, Bot, CheckSquare, PlayCircle, GitBranch, ScrollText,
+  Lightbulb, FileBarChart, Settings, Sparkles, X, Zap, UploadCloud, UserCog, Bot, CheckSquare, PlayCircle, GitBranch, ScrollText, Plug,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 
@@ -13,6 +13,7 @@ const baseNavItems = [
   { to: "/app/approvals", label: "Approval Inbox", icon: CheckSquare },
   { to: "/app/actions", label: "Action Center", icon: PlayCircle },
   { to: "/app/audit-trail", label: "Audit Trail", icon: ScrollText },
+  { to: "/app/integrations", label: "Integrations", icon: Plug },
   { to: "/app/data-validation", label: "Data Validation", icon: UploadCloud },
   { to: "/app/outlets", label: "Outlet Performance Agent", icon: Store },
   { to: "/app/inventory", label: "Inventory Agent", icon: Boxes },

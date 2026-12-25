@@ -26,6 +26,7 @@ from app.database import SessionLocal
 from app.services.action_engine import recover_interrupted_actions
 from app.services.alert_generator import scan_and_generate_alerts
 from app.services.approval_engine import ensure_default_policies, process_approval_slas
+from app.services.connector_engine import recover_interrupted_syncs
 from app.services.workflow_engine import recover_interrupted_workflows
 
 logger = logging.getLogger("franchiseops.scheduler")
@@ -179,6 +180,9 @@ def start_scheduler():
         recovered_act = recover_interrupted_actions(db)
         if recovered_act:
             logger.warning("Recovered %d interrupted action(s) on startup.", recovered_act)
+        recovered_sync = recover_interrupted_syncs(db)
+        if recovered_sync:
+            logger.warning("Recovered %d interrupted connector sync run(s) on startup.", recovered_sync)
     except Exception:
         logger.exception("Could not seed agent registry, policies, or recover interrupted records on startup")
     finally:

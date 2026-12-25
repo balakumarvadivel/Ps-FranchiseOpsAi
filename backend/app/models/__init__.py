@@ -18,3 +18,8 @@ from app.models.approvals import (  # noqa: F401
 from app.models.actions import (  # noqa: F401
     ActionRecord, ActionExecution, ActionExecutionLog, PurchaseOrderDraft,
 )
+from app.models.integrations import (  # noqa: F401
+    IntegrationConnector, ConnectorCredentialReference, ConnectorConfigurationVersion,
+    ConnectorHealthCheck, ConnectorSyncRun, ConnectorSyncCheckpoint,
+    ConnectorEvent, ConnectorDeliveryAttempt,
+)

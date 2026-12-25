@@ -26,6 +26,7 @@ const Workflows = lazy(() => import("../pages/workflows/Workflows"));
 const ApprovalInbox = lazy(() => import("../pages/approvals/ApprovalInbox"));
 const ActionCenter = lazy(() => import("../pages/actions/ActionCenter"));
 const AuditTrail = lazy(() => import("../pages/audit-trail/AuditTrail"));
+const IntegrationCenter = lazy(() => import("../pages/integrations/IntegrationCenter"));
 const NotFound = lazy(() => import("../pages/NotFound"));
 
 function PageFallback() {
@@ -62,6 +63,7 @@ export function AppRoutes() {
           <Route path="approvals" element={<ApprovalInbox />} />
           <Route path="actions" element={<ActionCenter />} />
           <Route path="audit-trail" element={<AuditTrail />} />
+          <Route path="integrations" element={<IntegrationCenter />} />
           <Route path="data-validation" element={<DataValidation />} />
           <Route path="outlets" element={<OutletAgent />} />
           <Route path="inventory" element={<InventoryAgent />} />

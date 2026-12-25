@@ -22,6 +22,7 @@ from app.models.governance import DecisionAuditLog
 from app.models.workflows import WorkflowInstance
 from app.models.approvals import ApprovalPolicy, ApprovalRequest
 from app.models.actions import ActionRecord, PurchaseOrderDraft
+from app.models.integrations import IntegrationConnector, ConnectorEvent
 
 # Every model with a direct outlet_id column. Order doesn't matter.
 SCOPED_MODELS: dict[str, Type] = {
@@ -43,6 +44,8 @@ SCOPED_MODELS: dict[str, Type] = {
     "ApprovalRequest": ApprovalRequest,
     "ActionRecord": ActionRecord,
     "PurchaseOrderDraft": PurchaseOrderDraft,
+    "IntegrationConnector": IntegrationConnector,
+    "ConnectorEvent": ConnectorEvent,
 }
 
 
@@ -65,6 +68,7 @@ def apply_outlet_scope(query: Query, model: Type, allowed_outlet_ids: list[int] 
         MarketingCampaign, Recommendation, Alert, AIInsight,
         AgentMessage, AgentCorrelation, ActionWorkflow, DecisionAuditLog,
         WorkflowInstance, ApprovalPolicy, ApprovalRequest, ActionRecord,
+        IntegrationConnector, ConnectorEvent,
     )
     if nullable_ok:
         return query.filter(model.outlet_id.in_(allowed_outlet_ids) | model.outlet_id.is_(None))

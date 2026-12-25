@@ -28,6 +28,7 @@ from app.models.ai import Recommendation
 from app.models.inventory import Inventory, Product, Supplier
 from app.models.staff import Employee, Shift
 from app.models.user import Outlet, Role, User
+from app.services.email_service import send_email
 from app.services.notifications import build_dedup_key, create_notification_idempotent
 
 
@@ -90,6 +91,14 @@ class InternalNotificationPayload(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     severity: str = Field("medium", pattern="^(low|medium|high|critical)$")
     target_role: Optional[str] = Field(None, pattern="^(admin|regional_manager|outlet_manager)$")
+
+
+class EmailNotificationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to_email: str = Field(..., min_length=5, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    subject: str = Field(..., min_length=2, max_length=200)
+    body_text: str = Field(..., min_length=1, max_length=4000)
 
 
 class PurchaseOrderItem(BaseModel):
@@ -329,6 +338,39 @@ def _verify_internal_notification(
     return {"verified": result.get("recipients_evaluated", 0) >= 0 and result.get("delivery_channel") == "in_app_only"}
 
 
+def _exec_email_notification(
+    db: Session, action: ActionRecord, payload: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    from app.config import settings
+
+    if not settings.email_configured:
+        # Honest outcome: never claim an email was sent when SMTP is unconfigured.
+        return {
+            "to_email": payload["to_email"],
+            "delivery_channel": "smtp_email",
+            "delivery_status": "not_configured",
+            "sent": False,
+        }, {}
+    sent = send_email(payload["to_email"], payload["subject"], payload["body_text"])
+    return {
+        "to_email": payload["to_email"],
+        "delivery_channel": "smtp_email",
+        "delivery_status": "sent" if sent else "send_failed",
+        "sent": bool(sent),
+    }, {}
+
+
+def _verify_email_notification(
+    db: Session, action: ActionRecord, payload: dict[str, Any], result: dict[str, Any],
+) -> dict[str, Any]:
+    status_val = result.get("delivery_status")
+    return {
+        "verified": status_val in ("sent", "not_configured"),
+        "delivery_status": status_val,
+        "sent": bool(result.get("sent", False)),
+    }
+
+
 def _exec_purchase_order_draft(
     db: Session, action: ActionRecord, payload: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -499,6 +541,21 @@ ACTION_REGISTRY: dict[str, ActionSpec] = {
         reversible=False,
         executor=_exec_internal_notification,
         verifier=_verify_internal_notification,
+        compensator=None,
+    ),
+    "email_notification": ActionSpec(
+        action_type="email_notification",
+        description="Sends an email via SMTP when configured (requires approval; honestly reports not_configured when SMTP is unset).",
+        schema=EmailNotificationPayload,
+        risk_class="medium",
+        requires_approval=True,
+        approval_request_type="email_notification",
+        allowed_roles=frozenset({"admin", "regional_manager"}),
+        max_retries=1,
+        timeout_seconds=20,
+        reversible=False,
+        executor=_exec_email_notification,
+        verifier=_verify_email_notification,
         compensator=None,
     ),
     "purchase_order_draft": ActionSpec(
