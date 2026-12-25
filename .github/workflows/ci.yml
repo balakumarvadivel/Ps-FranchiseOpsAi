@@ -57,8 +57,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: backend/requirements.txt
       - run: pip install --no-cache-dir -r requirements.txt
       - env:
           ENV: test
@@ -98,8 +96,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: backend/requirements.txt
       - run: pip install --no-cache-dir -r requirements.txt "redis>=5.0.0" websockets
       - name: Apply schema.sql & check migrations idempotency
         env:

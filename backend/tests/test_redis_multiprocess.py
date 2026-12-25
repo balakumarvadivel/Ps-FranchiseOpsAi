@@ -113,37 +113,70 @@ def test_real_redis_two_process_fanout_and_isolation():
                 await asyncio.wait_for(ws_b.recv(), timeout=5)
                 await asyncio.wait_for(ws_rm_b.recv(), timeout=5)
 
-                # Publish NORTH event on Worker A
+                async def _drain(ws, idle_timeout: float = 0.8, max_frames: int = 50) -> list[dict]:
+                    frames: list[dict] = []
+                    for _ in range(max_frames):
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=idle_timeout)
+                        except asyncio.TimeoutError:
+                            break
+                        frames.append(json.loads(raw))
+                    return frames
+
+                # Publish NORTH event on Worker A (triggers sale.recorded + legitimate agent lifecycle frames)
                 d_n = httpx.post(
                     "http://127.0.0.1:8021/api/v1/agents/events/dispatch", headers=hdr,
                     json={"event_type": "sale.recorded", "outlet_id": north["id"], "severity": "low", "payload": {"marker": "redis_north"}},
                     timeout=10,
                 )
                 assert d_n.status_code < 400, d_n.text
+                north_event_id = d_n.json()["event_id"]
 
-                # Both Admin A (local) and Admin B (via Redis) receive it EXACTLY ONCE
-                msg_a = json.loads(await asyncio.wait_for(ws_a.recv(), timeout=5))
-                msg_b = json.loads(await asyncio.wait_for(ws_b.recv(), timeout=5))
-                assert msg_a["event_id"] == msg_b["event_id"]
-                assert msg_a["outlet_id"] == north["id"]
+                # Collect ALL frames delivered on Worker A, Worker B, and South RM B
+                frames_a, frames_b, frames_rm_n = await asyncio.gather(
+                    _drain(ws_a),
+                    _drain(ws_b),
+                    _drain(ws_rm_b),
+                )
 
-                # Ensure NO duplicate delivered to Admin A
-                with pytest.raises(asyncio.TimeoutError):
-                    await asyncio.wait_for(ws_a.recv(), timeout=0.6)
+                # Both Admin A (local) and Admin B (via Redis) receive the exact dispatched event_id EXACTLY ONCE
+                a_matches = [m for m in frames_a if m.get("event_id") == north_event_id]
+                b_matches = [m for m in frames_b if m.get("event_id") == north_event_id]
+                assert len(a_matches) == 1, f"Expected 1 delivery of {north_event_id} on Worker A, got {len(a_matches)}"
+                assert len(b_matches) == 1, f"Expected 1 delivery of {north_event_id} on Worker B, got {len(b_matches)}"
+                assert a_matches[0]["event_id"] == b_matches[0]["event_id"]
+                assert a_matches[0]["outlet_id"] == north["id"]
+                assert b_matches[0]["outlet_id"] == north["id"]
 
-                # Ensure South RM on Worker B NEVER received North event
-                with pytest.raises(asyncio.TimeoutError):
-                    await asyncio.wait_for(ws_rm_b.recv(), timeout=0.6)
+                # ZERO duplicate event_ids of ANY type on Worker A or Worker B (catches any Redis echo!)
+                a_ids = [m["event_id"] for m in frames_a if m.get("event_id")]
+                b_ids = [m["event_id"] for m in frames_b if m.get("event_id")]
+                assert len(a_ids) == len(set(a_ids)), f"Duplicate event_ids on Worker A: {a_ids}"
+                assert len(b_ids) == len(set(b_ids)), f"Duplicate event_ids on Worker B: {b_ids}"
 
-                # Publish SOUTH event on Worker A -> South RM on Worker B MUST receive it!
+                # South RM on Worker B must NEVER receive North outlet events
+                assert not any(m.get("outlet_id") == north["id"] for m in frames_rm_n), (
+                    f"South RM leaked North event: {frames_rm_n}"
+                )
+
+                # Publish SOUTH event on Worker B -> Admin A (via Redis) AND South RM B MUST receive it EXACTLY ONCE
                 d_s = httpx.post(
-                    "http://127.0.0.1:8021/api/v1/agents/events/dispatch", headers=hdr,
+                    "http://127.0.0.1:8022/api/v1/agents/events/dispatch", headers=hdr,
                     json={"event_type": "sale.recorded", "outlet_id": south["id"], "severity": "low", "payload": {"marker": "redis_south"}},
                     timeout=10,
                 )
                 assert d_s.status_code < 400, d_s.text
-                msg_rm = json.loads(await asyncio.wait_for(ws_rm_b.recv(), timeout=5))
-                assert msg_rm["outlet_id"] == south["id"]
+                south_event_id = d_s.json()["event_id"]
+
+                frames_a2, frames_rm_s = await asyncio.gather(
+                    _drain(ws_a),
+                    _drain(ws_rm_b),
+                )
+                a2_matches = [m for m in frames_a2 if m.get("event_id") == south_event_id]
+                rm_matches = [m for m in frames_rm_s if m.get("event_id") == south_event_id]
+                assert len(a2_matches) == 1, f"Worker A missed or duplicated South event {south_event_id}"
+                assert len(rm_matches) == 1, f"South RM missed or duplicated South event {south_event_id}"
+                assert rm_matches[0]["outlet_id"] == south["id"]
 
         asyncio.run(_verify_ws())
     finally:
