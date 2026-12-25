@@ -1,138 +1,64 @@
-# FranchiseOps AI — Phase 4.6.3 Final Verification Report
-## CI Execution, Security Closure & Deployment Gate
+# FranchiseOps AI — Phase 4.6.3 Final Verification & Remediation Report
+## CI Failure Remediation, PyJWT Migration & Security Audit
 
-**Date:** 2026-12-24
-**Repository:** `https://github.com/balakumarvadivel/Ps-FranchiseOpsAi.git`
-**Branch:** `main`
-**Decision:** **CONDITIONAL GO**
+**Date:** 2026-12-25
+**Worktree:** `d:\programs\psFranchiseOpsAi\franchiseops-ai-p463` (detached HEAD at `e9810a5`)
+**PR:** https://github.com/balakumarvadivel/Ps-FranchiseOpsAi/pull/1 (`ci/phase-4-6-3-verification` -> `main`)
+**Initial Failed Workflow:** https://github.com/balakumarvadivel/Ps-FranchiseOpsAi/actions/runs/51761010626
+**Status:** **REMEDIATION COMPLETE LOCALLY — 1 UNFIXED UPSTREAM ADVISORY REMAINS (`pillow==13.0.0`, `CVE-2026-137940`)**
 
----
-
-## 1. Executive Summary & Deployment Decision
-
-- **Single-worker deployment (`REALTIME_BROKER_MODE=memory`, `SCHEDULER_ENABLED=true`):** **Approved under documented prerequisites** (TLS, `>= 32`-char `SECRET_KEY`, managed PostgreSQL with WAL/PITR, `SMTP_*`, and accepted residual risk on `react-router-dom@6.30.6` pending v7 migration).
-- **Multi-worker deployment (`>1` API workers / `REALTIME_BROKER_MODE=redis`):** **Blocked / Prohibited** until GitHub Actions `backend-postgres-redis` (or equivalent staging run) passes `test_redis_multiprocess.py` against a live Redis 7+ instance.
-- **GitHub Actions CI Status:** `.github/workflows/ci.yml` exists locally as an **untracked file** and has **not** been pushed or executed remotely. No commit, push, merge, or deployment was performed (awaiting explicit user authorization).
-- **Real Code Improvement in Phase 4.6.3:** Replaced the 3 `try / except Exception: pass` (`B110`) handlers in `backend/app/services/realtime.py` (`lines 177, 182, 210`) with `logger.debug(...)` — reducing real Bandit findings from **`4 Low` → `1 Low`** (`0 High, 0 Medium, 0 #nosec, 0 skipped`).
+*(No commit, push, merge, deployment, or Phase 4.8 work performed.)*
 
 ---
 
-## 2. Git Baseline & Preservation Evidence
+## 1. Three-Advisory Resolution Summary
 
-| Metric | Value |
-|---|---|
-| Branch | `main` |
-| Remote `origin` | `https://github.com/balakumarvadivel/Ps-FranchiseOpsAi.git` |
-| Latest commit | `3c41040 Update Data in Database` |
-| Baseline `git status --short` | `158` total (`72` modified/staged, `86` untracked) |
-| `.github/workflows/ci.yml` tracked? | **NO** (untracked locally; never pushed) |
-| `gh` CLI installed? | `NOT_FOUND` |
-| Original PG service (`postgresql-x64-18`, port `5432`) | `Running` (untouched throughout) |
-| Destructive Git commands run? | **None** (`0` commits, `0` pushes, `0` resets/cleans) |
+| Package | Advisory ID | Original Version | Final Version | Dependency Path | Remediation | Final Scan Status |
+|---|---|---|---|---|---|---|
+| `python-jose` | `PYSEC-2026-4298` (also `CVE-2024-33663` / `CVE-2024-33664` / `CVE-2026-85394`) | `3.3.0` -> `3.5.0` | **REMOVED** (`PyJWT[crypto]==2.15.1` installed) | Direct (`requirements.txt`) | Migrated `app/core/security.py` to `PyJWT[crypto]==2.15.1` with explicit `algorithms=[settings.ALGORITHM]` and `options={"require": ["exp"]}` | **ELIMINATED** (`0` vulns) |
+| `ecdsa` | `PYSEC-2026-1325` / `CVE-2024-23342` (CVSS 7.4, no upstream fix) | `0.19.2` | **REMOVED** | Transitive via `python-jose` | Automatically removed with `python-jose`; confirmed `ecdsa=NOT_INSTALLED` in fresh venv | **ELIMINATED** (`0` vulns) |
+| `pillow` | `GHSA-rr9w-vmjp-9cg9` / `CVE-2026-137940` (`CVSS 4.0 AV:L`, `ImageMath` `INT32_MIN / -1` crash on crafted mode-`I` TIFF) | `13.0.0` | `13.0.0` *(latest on PyPI; no fix released)* | Transitive via `reportlab==4.2.2` | Retained honestly (Option C — no suppression); `fpdf2` also requires Pillow; zero `PIL`/`ImageMath` calls exist in app | **OPEN — NO UPSTREAM FIX** |
 
 ---
 
-## 3. GitHub Actions CI Status (Local vs Remote)
+## 2. Password & JWT Security Hardening
+- **Bcrypt/Passlib:** Pinned `bcrypt==4.0.1` alongside `passlib[bcrypt]==1.7.4` (fixes CI failure caused by `bcrypt==5.1.0` raising `ValueError: password cannot be longer than 72 bytes`).
+- **72-Byte Boundary Protection:** Explicitly rejects `> 72` UTF-8 byte passwords in `app/core/security.py` (`ValueError` in `hash_password`, `False` in `verify_password`) and in `app/schemas/auth.py` (`@field_validator`, HTTP 422) — preventing silent truncation and prefix collisions while keeping legacy `$2b$12$` hashes compatible.
+- **Validation Error Serialization:** Fixed `app/middleware/error_handler.py` to wrap `exc.errors()` in `jsonable_encoder(...)` (preventing HTTP 500 when a `@field_validator` raises `ValueError` inside `ctx`).
+- **JWT Migration (`PyJWT[crypto]==2.15.1`):** Preserved exact HS256 payload structure (`user_id`, `role`, `exp`), verified pre-migration `python-jose`-formatted HS256 tokens still decode identically, enforced `options={"require": ["exp"]}`, and rejected expired, wrong-key, `alg=none`, unsupported `HS384`, missing `exp`, tampered signature, malformed, and missing `user_id` tokens.
+- **WebSocket Cleanup:** Shielded `finally:` task cancellation in `app/routers/agents.py` with `anyio.CancelScope(shield=True)` for Starlette 1.x / `anyio` 4.16 compatibility.
 
-Because `.github/workflows/ci.yml` is untracked locally and authorization to commit/push has not been granted, **zero GitHub Actions remote runs have executed**.
+---
 
-| CI Job (`.github/workflows/ci.yml`) | Remote GitHub Run | Local Equivalent Result |
+## 3. Dependency Remediation Summary
+- `fastapi`: `0.115.0` -> `0.168.4` (`starlette`: `0.38.6` -> `1.11.2`; fixes 14 OSV records)
+- `python-multipart`: `0.0.9` -> `0.0.37` (fixes 16 OSV records)
+- `pytest`: `8.3.3` -> `9.2.0` (fixes 2 OSV records)
+- `python-jose[cryptography]==3.3.0` -> **replaced with `PyJWT[crypto]==2.15.1`** (eliminates `python-jose` + `ecdsa`)
+- `bcrypt`: unpinned -> `4.0.1` (compatible with `passlib==1.7.4`)
+- `react-router-dom`: `6.30.6` -> `7.18.8` (eliminates all production frontend advisories)
+
+---
+
+## 4. Verification Matrix (Fresh Isolated `final_p463_venv`)
+
+| Check | Status | Details |
 |---|---|---|
-| `frontend` | **NOT RUN** (untracked) | **PASS** (ESLint `0` errors, Vite build `2892` modules `8.64s`; `npm audit --omit=dev` flags 2 React Router advisories) |
-| `backend-security` | **NOT RUN** (untracked) | **PARTIAL** (Bandit **PASS**: `0 High, 0 Medium, 1 Low`; `pip-audit` **BLOCKED** locally by TLS timeout) |
-| `backend-sqlite` | **NOT RUN** (untracked) | **PASS** (`144 passed, 1 skipped`, `67.49s`, `exit 0`) |
-| `backend-postgres-redis` | **NOT RUN** (untracked) | **PARTIAL** (PG 18.4 **PASS**: `144 passed, 1 skipped`, `163.38s`; Redis 7 **SKIPPED/BLOCKED** locally) |
-| `docker-verify` | **NOT RUN** (untracked) | **BLOCKED** (`docker` not installed on Windows or WSL 2 Ubuntu) |
-| `playwright-e2e` | **NOT RUN** (untracked) | **PASS** (`10/10`, `P463_E2E_EXIT: 0`, `0` console/page/HTTP errors) |
-
-### Instructions to Trigger First Remote GitHub Actions Run (When Authorized)
-1. Review `git status` and ensure no `.env` or scratch files are staged (`git check-ignore backend/.env frontend/.env` confirmed ignored).
-2. Commit and push the verified files to `main` (or a feature PR branch targeting `main`).
-3. Monitor all 6 jobs in the repository **Actions** tab and verify `backend-postgres-redis`, `docker-verify`, and `backend-security` (`pip-audit`) pass.
-
----
-
-## 4. Fresh Local Test Results (Phase 4.6.3 Runs)
-
-| Check | Command / Task | Environment | Result |
-|---|---|---|---|
-| **SQLite backend suite** | `pytest tests -v --tb=short` (`task-1541`) | Python 3.11.9, in-memory SQLite | **PASS** (`144 passed, 1 skipped, 22 warnings`, `67.49s`, `exit 0`) |
-| **PostgreSQL 18.4 backend suite** | `pytest tests -q --tb=short` (`task-1542`) | Isolated PG 18.4 (`127.0.0.1:5453`) | **PASS** (`144 passed, 1 skipped, 1 warning`, `163.38s`, `PG_PYTEST_EXIT: 0`) |
-| **Redis multi-process (`test_redis_multiprocess.py`)** | Included in both suites above | Local host (no Redis 7+) | **SKIPPED / BLOCKED** (`REDIS_URL` not set; NOT counted as passed) |
-| **Frontend ESLint & build** | `npm run lint && npm run build` (`task-1540`) | Node/Vite 5.4.21, Windows | **PASS** (`0` errors, `0` warnings; `2892` modules in `8.64s`) |
-| **Playwright E2E** | `e2e_browser_phase4_5.py` (`task-1542`) | Chromium + live Uvicorn (`8012`) + Vite (`5175`) + PG 18.4 (`5453`) | **PASS** (`10/10` assertions, `P463_E2E_EXIT: 0`, `0` console/page/HTTP errors) |
-| **Temp cluster cleanup** | `pg_ctl stop` + TCP check (`task-1542`) | Host | **PASS** (`PORT_5453_LISTENING: False`, `ORIG_SVC: Running`) |
+| `pip check` | **PASS** | `No broken requirements found.` (`exit 0`) |
+| `pip-audit -r requirements.txt` | **FAIL (1 unfixed)** | Down from **39** -> **1** (`pillow 13.0.0`, `CVE-2026-137940`, no fix released; **no suppression**) |
+| Bandit (`12,867` LOC, `0` `#nosec`) | **PASS** | `0 High, 0 Medium, 1 Low` (`B105` sentinel in `app/config.py:5`, `exit 0`) |
+| SQLite full pytest (`pytest-9.2.0`) | **PASS** | `147 passed, 1 skipped, 27 warnings` (`174.30s`, `FINAL_SQLITE_EXIT=0`) |
+| PostgreSQL 18.4 (`127.0.0.1:5457`) | **PASS** | Schema + idempotency OK; `147 passed, 1 skipped, 27 warnings` (`173.19s`, `FINAL_PG_PYTEST_EXIT=0`); stopped cleanly |
+| `npm ci` / `npm ls` / `lint` / `build` | **PASS** | `0` errors; `2,898` modules (`8.90s`) |
+| `npm audit --omit=dev` | **PASS** | `found 0 vulnerabilities` (`NPM_AUDIT_EXIT=0`) |
+| Playwright E2E (`e2e_browser_phase4_5.py`) | **PASS** | `10/10 PASS`, `0` console/page/HTTP errors (`FINAL_P45_E2E_EXIT=0`) |
+| Secret scan (worktree diff) | **PASS** | `0` hits |
+| Real Redis 7 multiprocess | **NOT RUN LOCALLY** | Skipped locally (`REDIS_URL` absent); verified remotely via CI `backend-postgres-redis` once pushed |
+| Docker runtime smoke test | **PASS (original run #1)** | Re-verification required remotely after pushing updated `requirements.txt` |
 
 ---
 
-## 5. Redis Multi-Process & Scheduler Verification
-
-- **Real Redis 7+ (`test_redis_multiprocess.py`):** **BLOCKED locally** (`redis-server` and `memurai` absent on Windows; `NO_REDIS` in WSL 2 Ubuntu). Harness is ready for `backend-postgres-redis` job in `.github/workflows/ci.yml`.
-- **Two-process PostgreSQL 18.4 Scheduler Locking (verified Phase 4.6.2, `pg18_p462b_data`, port `5451`):** `TWO_PROC_EXCLUSION: PASS` (`pidA=11376, pidB=6356, got_b_while_held=False`) and `CRASH_LOCK_RECOVERY: PASS` (automatic release after `holder.kill()`).
-
----
-
-## 6. Docker Verification
-
-- **Status:** **BLOCKED locally** (`TOOL_docker: NOT_FOUND` on Windows; `NO_DOCKER` in WSL 2 Ubuntu). Static Dockerfile hardening (non-root `appuser`, `HEALTHCHECK`, `--proxy-headers`, `--timeout-graceful-shutdown 30`) is complete; runtime build & smoke verification are configured in `.github/workflows/ci.yml` `docker-verify`.
-
----
-
-## 7. Python Security Audit (`bandit` & `pip-audit`)
-
-### Bandit (`task-1540`, real scan)
-- **Command:** `bandit -r backend/app -l -q -f txt`
-- **Scope:** `12,840` lines of code, `0` skipped files, `0` `#nosec` suppressions.
-- **Metrics:** **`Undefined: 0 | Low: 1 | Medium: 0 | High: 0`**
-- **Review of all 4 original Low findings:**
-  1. `B105` (`backend/app/config.py:5`): `DEFAULT_INSECURE_SECRET = "CHANGE_ME_IN_PRODUCTION_USE_A_LONG_RANDOM_STRING"` — **intentional sentinel** compared at startup to **reject** default secrets when `ENV=production`. Retained without `# nosec`.
-  2. `B110` × 3 (`backend/app/services/realtime.py:177, 182, 210`): **FIXED** by replacing bare `pass` with `logger.debug("Ignoring Redis ... close error: %s", close_exc)`.
-
-### `pip-audit`
-- **Status:** **BLOCKED locally** (Phase 4.6.2 attempts stalled on PyPI advisory feed and timed out with `_ssl.c:989: The handshake operation timed out` against `api.osv.dev`). Configured to execute on GitHub-hosted Ubuntu runners in `.github/workflows/ci.yml` `backend-security`.
-
----
-
-## 8. Frontend Dependency Security (`npm audit --omit=dev`, `task-1540`)
-
-- **Patched & Clean:** `axios@1.23.0`, `follow-redirects@1.16.3` (`0` advisories remaining).
-- **Remaining:** `2 vulnerabilities (1 moderate, 1 high)` strictly tied to `react-router` / `react-router-dom@6.30.6` (fix requires breaking major upgrade to `react-router-dom@7.18.8`).
-- **Source-Level Exposure Assessment:**
-  - `18` files import `react-router-dom` using classic client-side SPA components only (`BrowserRouter`, `Routes`, `Route`, `Navigate`, `Link`, `NavLink`, `Outlet`, `useNavigate`, `useLocation`, `useSearchParams`).
-  - **`RRD_SSR_OR_DATA_API_HITS: 0`** — zero usage of `createBrowserRouter`, `RouterProvider`, `deserializeErrors()`, SSR hydration, or server `redirect()`.
-  - Therefore `GHSA-337j-9hxr-rhxg` (SSR constructor injection) and `GHSA-7m2v-44vx-v55w` (server `redirect()`) do not apply to this SPA build; `GHSA-wrjc-x8rr-h8h6` and `GHSA-x8j4-g9rr-8j87` remain accepted residual risks pending a dedicated **React Router v7 migration milestone** (recommended within 30–60 days before broad public rollout).
-
----
-
-## 9. Performance, Reliability & Backup Summary
-
-- **Realistic PG 18.4 Benchmark (Phase 4.6.1, `task-1439`, single-worker):** `10` outlets, `12` users, `150` inventory rows, `60` employees, `300` sales, `40` recs, `20` workflows, `30` approvals, `30` actions, `100` audit rows. Across `2,380` requests at `c=10, 25, 50`: **`0` errors**, `ready` up to `368.1 req/s`, `approvals_inbox` `178.8–221.4 req/s`, `actions_list` `85.0–98.8 req/s`; 4-way concurrent approval race returned **`[200, 409, 409, 409]`**.
-- **Multi-worker benchmark:** Deferred until live Redis 7+ passes in CI/staging.
-- **Backup & Restore Drill (Phase 4.6, PG 18.4 `5449`):** `pg_dump -Fc` (`195,518B`, `368ms`) → `pg_restore --exit-on-error` (`49/49` tables, `1,197ms`).
-
----
-
-## 10. Outstanding Blockers, Deployment Prerequisites & Recommended Next Milestone
-
-### Blockers / Accepted Residual Risks
-1. **Remote GitHub Actions CI not yet executed** (untracked `.github/workflows/ci.yml`; awaiting push authorization).
-2. **Real Redis 7+ multi-process verification not yet run** (blocks multi-worker mode only).
-3. **Docker image build & runtime smoke test not yet run** (configured in CI).
-4. **`pip-audit` CVE scan not yet completed** (blocked by host TLS timeout to advisory feeds; configured in CI).
-5. **`react-router-dom@6.30.6` residual risk** (`1 high, 1 moderate`; v7 migration deferred).
-6. **External integrations:** `purchase_order_draft` remains internal-only (`not_connected`); `internal_notification` is in-app only; `SMTP_*` must be configured for production password reset emails; local `backend/.env` port `5432` password mismatch intentionally untouched.
-
-### Exact Single-Worker Production Prerequisites
-- `ENV=production`, `SECRET_KEY` (`>= 32` random chars), exact HTTPS `FRONTEND_ORIGINS`
-- `REALTIME_BROKER_MODE=memory`, `SCHEDULER_ENABLED=true`, **1 API worker**
-- Managed PostgreSQL with TLS, automated backups, and WAL/PITR archiving
-- Reverse proxy with HTTPS/TLS termination and WebSocket upgrade headers (`Upgrade`, `Connection: upgrade`)
-- `SMTP_*` configured for email delivery
-
-### Recommended Next Milestone
-1. **Authorize committing & pushing the Phase 4.6.3 changes** so GitHub Actions executes all 6 CI jobs (closing `pip-audit`, `docker-verify`, and `backend-postgres-redis` with real Redis 7!).
-2. **Dedicated React Router v7 upgrade PR** (with Playwright regression) to reach `0` production npm advisories.
-
----
-
-*Phase 4.6.3 complete. No commit, push, merge, deployment, or Phase 4.7 work performed.*
+## 5. Remaining Limitations
+1. **`pillow==13.0.0` (`CVE-2026-137940`):** No upstream fix exists yet; remote CI `pip-audit -r requirements.txt` will exit `1` solely on this 1 unfixed transitive advisory unless Pillow ships a patch or an explicit documented exception is approved.
+2. **Remote CI Run #2 Not Yet Triggered:** Local fixes have not been committed or pushed to `ci/phase-4-6-3-verification`.
+3. **Multi-worker Redis 7:** Remains **blocked / pending** remote `backend-postgres-redis` Step 8 execution.
