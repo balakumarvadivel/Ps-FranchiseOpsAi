@@ -255,8 +255,12 @@ def main():
         page_rm.get_by_role("button", name="Reject", exact=True).wait_for(timeout=10000)
         page_rm.fill("textarea", "Stock count confirmed healthy")
         page_rm.get_by_role("button", name="Reject", exact=True).click()
-        page_rm.get_by_role("button", name="Confirm reject", exact=True).click()
-        page_rm.wait_for_selector("text=rejected", timeout=10000)
+        with page_rm.expect_response(
+            lambda r: r.request.method == "POST" and r.url.endswith(f"/approvals/{rej_act['approval_request_id']}/reject")
+        ) as reject_resp_info:
+            page_rm.get_by_role("button", name="Confirm reject", exact=True).click()
+        assert reject_resp_info.value.status == 200, f"Reject failed: {reject_resp_info.value.status}"
+        page_rm.wait_for_selector("span:text-is('rejected')", timeout=10000)
         assert _api("GET", f"/api/v1/actions/{rej_act['id']}", d["rm_s_tok"]).json()["status"] == "cancelled"
         assert _api("POST", f"/api/v1/actions/{rej_act['id']}/execute", d["rm_s_tok"], expect_ok=False).status_code == 409
         results["rejection_blocks_execution"] = "PASS"
