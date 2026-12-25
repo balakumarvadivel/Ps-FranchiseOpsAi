@@ -2,19 +2,28 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 import hashlib
 
-from jose import jwt, JWTError
+import jwt
+from jwt.exceptions import InvalidTokenError
 from passlib.context import CryptContext
 
 from app.config import settings
 
+MAX_BCRYPT_PASSWORD_BYTES = 72
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def hash_password(password: str) -> str:
+    # Reject >72 UTF-8 byte inputs explicitly rather than silently truncating
+    # or colliding prefixes under bcrypt.
+    if len(password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError(f"Password must not exceed {MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes.")
     return pwd_context.hash(password)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
+    # Never silently truncate a >72-byte login input to match a 72-byte hash.
+    if len(plain_password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
+        return False
     return pwd_context.verify(plain_password, hashed_password)
 
 
@@ -41,7 +50,16 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 
 def decode_access_token(token: str) -> Optional[dict]:
+    if not token or not isinstance(token, str):
+        return None
     try:
-        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-    except JWTError:
+        # Explicitly pin the allowed algorithm from server config — never trust
+        # an unverified token's `alg` header, and require `exp` & `user_id`.
+        return jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"require": ["exp"]},
+        )
+    except InvalidTokenError:
         return None

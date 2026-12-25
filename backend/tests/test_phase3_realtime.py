@@ -230,3 +230,65 @@ def test_ws_inbound_rate_limit(client, auth_headers, monkeypatch):
                 saw_limit = True
                 break
         assert saw_limit
+
+
+def test_redis_origin_suppression_dedup_and_distinct_events():
+    """
+    Deterministic regression test verifying broker guarantees regardless of
+    whether a live Redis server is available locally:
+    1. Same-origin Redis echoes are suppressed.
+    2. Duplicate event_ids from another worker are deduplicated.
+    3. Distinct legitimate lifecycle events (e.g. sale.recorded -> agent.started)
+       are delivered individually without false suppression.
+    4. Outlet isolation applies to remote envelopes.
+    """
+    import asyncio
+    from app.services.realtime import RealtimeBroker
+
+    b = RealtimeBroker()
+    loop = asyncio.new_event_loop()
+    try:
+        sub_admin = b.register(user_id=1, role="admin", allowed_outlet_ids=None, loop=loop)
+        sub_south = b.register(user_id=2, role="regional_manager", allowed_outlet_ids=[20], loop=loop)
+
+        # 1. Local publish delivers once; same-origin echo via receive_remote is suppressed
+        msg = b.publish("sale.recorded", {"marker": "local"}, outlet_id=10, source="test")
+        b.receive_remote({
+            "origin_worker": b.worker_id,
+            "target_user_id": None,
+            "message": msg,
+        })
+        # 2. Duplicate event_id arriving with a DIFFERENT origin_worker is still deduplicated
+        b.receive_remote({
+            "origin_worker": "other-worker-1",
+            "target_user_id": None,
+            "message": msg,
+        })
+        # 3. Distinct event_id for a legitimate follow-up lifecycle event IS delivered
+        lifecycle_msg = {
+            **msg,
+            "event_id": "distinct-agent-started-id",
+            "event_type": "agent.started",
+        }
+        b.receive_remote({
+            "origin_worker": "other-worker-1",
+            "target_user_id": None,
+            "message": lifecycle_msg,
+        })
+
+        # Flush call_soon_threadsafe callbacks queued on the event loop
+        loop.run_until_complete(asyncio.sleep(0))
+
+        admin_items = []
+        while not sub_admin.queue.empty():
+            admin_items.append(sub_admin.queue.get_nowait())
+        south_items = []
+        while not sub_south.queue.empty():
+            south_items.append(sub_south.queue.get_nowait())
+
+        assert [i["event_id"] for i in admin_items] == [msg["event_id"], "distinct-agent-started-id"]
+        assert south_items == []  # North outlet 10 never leaks to South RM [20]
+    finally:
+        b.unregister(sub_admin.client_id)
+        b.unregister(sub_south.client_id)
+        loop.close()

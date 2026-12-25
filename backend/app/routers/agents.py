@@ -651,10 +651,10 @@ async def websocket_live(websocket: WebSocket, token: Optional[str] = Query(None
         pass
     finally:
         broker.unregister(sub.client_id)
-        if send_task is not None:
-            send_task.cancel()
-        if recv_task is not None:
-            recv_task.cancel()
-        tasks = [t for t in (send_task, recv_task) if t is not None]
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        pending_tasks = [t for t in (send_task, recv_task) if t is not None and not t.done()]
+        for t in pending_tasks:
+            t.cancel()
+        if pending_tasks:
+            import anyio
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
