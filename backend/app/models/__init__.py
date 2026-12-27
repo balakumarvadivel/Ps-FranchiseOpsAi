@@ -28,3 +28,16 @@ from app.models.intelligence import (  # noqa: F401
     InvestigationConflict, DecisionReport, RecommendationOutcome,
     AutonomyPolicy, AutonomyEmergencySwitch, LLMCallLedger,
 )
+from app.models.operations import (  # noqa: F401
+    OperationalTelemetryEvent, OperationalIncident,
+    CircuitBreakerState, RecoveryAttempt,
+)
+from app.models.predictive import (  # noqa: F401
+    PredictiveFeatureDefinition, PredictiveDataset, PredictiveDatasetVersion,
+    PredictiveDataQualityReport, PredictiveModelEvaluation,
+    SalesForecastRun, SalesForecastPoint, SalesForecastModelResult,
+    InventoryDemandForecastRun, InventoryDemandForecastPoint, InventoryRiskAssessment,
+    ForecastActualEvaluation, ForecastGovernanceDecision, ForecastDriftEvent,
+    PrescriptiveRecommendation, ScenarioSimulation, RecommendationFeedback,
+    PrescriptiveOutcome, PrescriptiveOutcomeObservation, PrescriptiveImpactAssessment,
+)

@@ -1306,3 +1306,708 @@ CREATE TABLE IF NOT EXISTS llm_call_ledger (
 CREATE INDEX IF NOT EXISTS idx_llm_ledger_inv ON llm_call_ledger(investigation_id);
 CREATE INDEX IF NOT EXISTS idx_llm_ledger_outlet ON llm_call_ledger(outlet_id);
 CREATE INDEX IF NOT EXISTS idx_llm_ledger_created ON llm_call_ledger(created_at);
+
+-- =========================================================================
+-- Phase 4.9: Production Observability, Reliability & Operational Intelligence
+-- =========================================================================
+
+CREATE TABLE IF NOT EXISTS operational_telemetry_events (
+    id SERIAL PRIMARY KEY,
+    event_uid VARCHAR(64) NOT NULL UNIQUE,
+    correlation_id VARCHAR(64) NOT NULL,
+    parent_event_uid VARCHAR(64),
+    source_component VARCHAR(80) NOT NULL,
+    event_type VARCHAR(80) NOT NULL,
+    category VARCHAR(40) NOT NULL DEFAULT 'execution',
+    severity VARCHAR(20) NOT NULL DEFAULT 'info',
+    status VARCHAR(30) NOT NULL DEFAULT 'recorded',
+    agent_key VARCHAR(60),
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    entity_type VARCHAR(50),
+    entity_id INTEGER,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    duration_ms NUMERIC(12, 2),
+    failure_category VARCHAR(60),
+    error_summary TEXT,
+    provider_name VARCHAR(60),
+    model_name VARCHAR(80),
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    estimated_cost_usd NUMERIC(10, 6),
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_op_tel_corr ON operational_telemetry_events(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_op_tel_parent ON operational_telemetry_events(parent_event_uid);
+CREATE INDEX IF NOT EXISTS idx_op_tel_source ON operational_telemetry_events(source_component);
+CREATE INDEX IF NOT EXISTS idx_op_tel_type ON operational_telemetry_events(event_type);
+CREATE INDEX IF NOT EXISTS idx_op_tel_cat ON operational_telemetry_events(category);
+CREATE INDEX IF NOT EXISTS idx_op_tel_sev ON operational_telemetry_events(severity);
+CREATE INDEX IF NOT EXISTS idx_op_tel_status ON operational_telemetry_events(status);
+CREATE INDEX IF NOT EXISTS idx_op_tel_agent ON operational_telemetry_events(agent_key);
+CREATE INDEX IF NOT EXISTS idx_op_tel_outlet ON operational_telemetry_events(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_op_tel_fail_cat ON operational_telemetry_events(failure_category);
+CREATE INDEX IF NOT EXISTS idx_op_tel_occurred ON operational_telemetry_events(occurred_at);
+CREATE INDEX IF NOT EXISTS idx_op_tel_corr_time ON operational_telemetry_events(correlation_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_op_tel_agent_time ON operational_telemetry_events(agent_key, occurred_at);
+
+CREATE TABLE IF NOT EXISTS operational_incidents (
+    id SERIAL PRIMARY KEY,
+    incident_key VARCHAR(64) NOT NULL UNIQUE,
+    dedup_key VARCHAR(180) NOT NULL UNIQUE,
+    title VARCHAR(255) NOT NULL,
+    description TEXT NOT NULL,
+    category VARCHAR(60) NOT NULL,
+    severity VARCHAR(20) NOT NULL DEFAULT 'high',
+    status VARCHAR(30) NOT NULL DEFAULT 'open',
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    agent_key VARCHAR(60),
+    related_entity_type VARCHAR(50),
+    related_entity_id INTEGER,
+    correlation_id VARCHAR(64),
+    occurrence_count INTEGER NOT NULL DEFAULT 1,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    acknowledged_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    acknowledged_at TIMESTAMPTZ,
+    resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+    resolution_notes TEXT,
+    evidence_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_op_inc_cat ON operational_incidents(category);
+CREATE INDEX IF NOT EXISTS idx_op_inc_sev ON operational_incidents(severity);
+CREATE INDEX IF NOT EXISTS idx_op_inc_status ON operational_incidents(status);
+CREATE INDEX IF NOT EXISTS idx_op_inc_outlet ON operational_incidents(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_op_inc_agent ON operational_incidents(agent_key);
+CREATE INDEX IF NOT EXISTS idx_op_inc_corr ON operational_incidents(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_op_inc_created ON operational_incidents(created_at);
+CREATE INDEX IF NOT EXISTS idx_op_inc_status_sev ON operational_incidents(status, severity);
+
+CREATE TABLE IF NOT EXISTS circuit_breaker_states (
+    id SERIAL PRIMARY KEY,
+    breaker_key VARCHAR(80) NOT NULL UNIQUE,
+    dependency_name VARCHAR(120) NOT NULL,
+    state VARCHAR(20) NOT NULL DEFAULT 'closed',
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    success_count INTEGER NOT NULL DEFAULT 0,
+    failure_threshold INTEGER NOT NULL DEFAULT 3,
+    recovery_timeout_seconds INTEGER NOT NULL DEFAULT 60,
+    last_failure_at TIMESTAMPTZ,
+    last_success_at TIMESTAMPTZ,
+    opened_at TIMESTAMPTZ,
+    last_error_category VARCHAR(60),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_cb_state ON circuit_breaker_states(state);
+
+CREATE TABLE IF NOT EXISTS recovery_attempts (
+    id SERIAL PRIMARY KEY,
+    attempt_uid VARCHAR(64) NOT NULL UNIQUE,
+    operation_type VARCHAR(80) NOT NULL,
+    entity_type VARCHAR(50) NOT NULL,
+    entity_id INTEGER NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    correlation_id VARCHAR(64) NOT NULL,
+    idempotency_key VARCHAR(160) UNIQUE,
+    attempt_number INTEGER NOT NULL DEFAULT 1,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    backoff_ms INTEGER NOT NULL DEFAULT 0,
+    failure_category VARCHAR(60),
+    status VARCHAR(40) NOT NULL DEFAULT 'scheduled',
+    error_summary TEXT,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_rec_att_op ON recovery_attempts(operation_type);
+CREATE INDEX IF NOT EXISTS idx_rec_att_outlet ON recovery_attempts(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_rec_att_corr ON recovery_attempts(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_rec_att_status ON recovery_attempts(status);
+CREATE INDEX IF NOT EXISTS idx_rec_att_created ON recovery_attempts(created_at);
+
+
+-- ---------------------------------------------------------------------
+-- MODULE 5, PHASE 5.1: PREDICTIVE DATA FOUNDATION (67 -> 72 tables)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS predictive_feature_definitions (
+    id SERIAL PRIMARY KEY,
+    feature_key VARCHAR(80) NOT NULL UNIQUE,
+    name VARCHAR(160) NOT NULL,
+    feature_group VARCHAR(40) NOT NULL,
+    source_tables_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    aggregation_level VARCHAR(30) NOT NULL DEFAULT 'daily',
+    value_type VARCHAR(30) NOT NULL DEFAULT 'numeric',
+    availability_status VARCHAR(20) NOT NULL DEFAULT 'available',
+    is_leakage_safe BOOLEAN NOT NULL DEFAULT TRUE,
+    requires_future_source TEXT,
+    formula_summary TEXT NOT NULL,
+    description TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pred_feat_group ON predictive_feature_definitions(feature_group);
+CREATE INDEX IF NOT EXISTS idx_pred_feat_avail ON predictive_feature_definitions(availability_status);
+
+CREATE TABLE IF NOT EXISTS predictive_datasets (
+    id SERIAL PRIMARY KEY,
+    dataset_key VARCHAR(120) NOT NULL UNIQUE,
+    name VARCHAR(160) NOT NULL,
+    description TEXT,
+    scope_type VARCHAR(30) NOT NULL DEFAULT 'outlet',
+    granularity VARCHAR(20) NOT NULL DEFAULT 'daily',
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pred_ds_outlet ON predictive_datasets(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_pred_ds_product ON predictive_datasets(product_id);
+CREATE INDEX IF NOT EXISTS idx_pred_ds_scope ON predictive_datasets(scope_type);
+
+CREATE TABLE IF NOT EXISTS predictive_dataset_versions (
+    id SERIAL PRIMARY KEY,
+    version_uid VARCHAR(64) NOT NULL UNIQUE,
+    dataset_id INTEGER NOT NULL REFERENCES predictive_datasets(id) ON DELETE CASCADE,
+    version_number INTEGER NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    granularity VARCHAR(20) NOT NULL DEFAULT 'daily',
+    date_start DATE NOT NULL,
+    date_end DATE NOT NULL,
+    feature_keys_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    row_count INTEGER NOT NULL DEFAULT 0,
+    source_row_count INTEGER NOT NULL DEFAULT 0,
+    duplicate_rows_detected INTEGER NOT NULL DEFAULT 0,
+    missing_date_count INTEGER NOT NULL DEFAULT 0,
+    coverage_ratio NUMERIC(6, 4) NOT NULL DEFAULT 0,
+    content_hash VARCHAR(64) NOT NULL,
+    split_policy_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    train_count INTEGER NOT NULL DEFAULT 0,
+    validation_count INTEGER NOT NULL DEFAULT 0,
+    test_count INTEGER NOT NULL DEFAULT 0,
+    train_range_json JSONB,
+    validation_range_json JSONB,
+    test_range_json JSONB,
+    rows_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status VARCHAR(30) NOT NULL DEFAULT 'ready',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_pred_ds_ver UNIQUE (dataset_id, version_number)
+);
+CREATE INDEX IF NOT EXISTS idx_pred_dsv_dataset ON predictive_dataset_versions(dataset_id);
+CREATE INDEX IF NOT EXISTS idx_pred_dsv_outlet ON predictive_dataset_versions(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_pred_dsv_hash ON predictive_dataset_versions(content_hash);
+CREATE INDEX IF NOT EXISTS idx_pred_dsv_created ON predictive_dataset_versions(created_at);
+
+CREATE TABLE IF NOT EXISTS predictive_data_quality_reports (
+    id SERIAL PRIMARY KEY,
+    report_uid VARCHAR(64) NOT NULL UNIQUE,
+    dataset_version_id INTEGER REFERENCES predictive_dataset_versions(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    granularity VARCHAR(20) NOT NULL DEFAULT 'daily',
+    date_start DATE NOT NULL,
+    date_end DATE NOT NULL,
+    overall_status VARCHAR(20) NOT NULL DEFAULT 'pass',
+    quality_score NUMERIC(5, 2) NOT NULL DEFAULT 100,
+    total_records_checked INTEGER NOT NULL DEFAULT 0,
+    checks_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    issues_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pred_dq_dsv ON predictive_data_quality_reports(dataset_version_id);
+CREATE INDEX IF NOT EXISTS idx_pred_dq_outlet ON predictive_data_quality_reports(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_pred_dq_status ON predictive_data_quality_reports(overall_status);
+CREATE INDEX IF NOT EXISTS idx_pred_dq_created ON predictive_data_quality_reports(created_at);
+
+CREATE TABLE IF NOT EXISTS predictive_model_evaluations (
+    id SERIAL PRIMARY KEY,
+    evaluation_uid VARCHAR(64) NOT NULL UNIQUE,
+    dataset_version_id INTEGER NOT NULL REFERENCES predictive_dataset_versions(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    model_identifier VARCHAR(80) NOT NULL,
+    model_version VARCHAR(40) NOT NULL DEFAULT 'v1',
+    training_period_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evaluation_period_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    sample_count INTEGER NOT NULL,
+    mae NUMERIC(16, 4) NOT NULL,
+    rmse NUMERIC(16, 4) NOT NULL,
+    mape_pct NUMERIC(12, 4),
+    mape_zero_actuals_skipped INTEGER NOT NULL DEFAULT 0,
+    smape_pct NUMERIC(12, 4),
+    smape_zero_pairs_skipped INTEGER NOT NULL DEFAULT 0,
+    forecast_bias NUMERIC(16, 4) NOT NULL,
+    notes TEXT,
+    evaluated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    evaluated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pred_eval_dsv ON predictive_model_evaluations(dataset_version_id);
+CREATE INDEX IF NOT EXISTS idx_pred_eval_outlet ON predictive_model_evaluations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_pred_eval_model ON predictive_model_evaluations(model_identifier);
+CREATE INDEX IF NOT EXISTS idx_pred_eval_time ON predictive_model_evaluations(evaluated_at);
+
+-- ---------------------------------------------------------------------
+-- MODULE 5, PHASE 5.2: SALES FORECASTING ENGINE (72 -> 75 tables)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS sales_forecast_runs (
+    id SERIAL PRIMARY KEY,
+    forecast_uid VARCHAR(64) NOT NULL UNIQUE,
+    idempotency_key VARCHAR(160) UNIQUE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    dataset_version_id INTEGER REFERENCES predictive_dataset_versions(id) ON DELETE SET NULL,
+    frequency VARCHAR(20) NOT NULL DEFAULT 'daily',
+    horizon INTEGER NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'completed',
+    status_reason TEXT,
+    selected_model VARCHAR(80),
+    selected_model_version VARCHAR(40),
+    selection_method VARCHAR(50) NOT NULL DEFAULT 'expanding_window_backtest',
+    is_baseline_fallback BOOLEAN NOT NULL DEFAULT FALSE,
+    training_start DATE,
+    training_end DATE,
+    training_periods INTEGER NOT NULL DEFAULT 0,
+    observed_active_periods INTEGER NOT NULL DEFAULT 0,
+    zero_sales_periods INTEGER NOT NULL DEFAULT 0,
+    invalid_rows_excluded INTEGER NOT NULL DEFAULT 0,
+    duplicate_rows_excluded INTEGER NOT NULL DEFAULT 0,
+    monetary_definition VARCHAR(80) NOT NULL DEFAULT 'net_sales_total_amount_utc',
+    interval_coverage_pct NUMERIC(5, 2),
+    interval_method VARCHAR(80),
+    interval_assumptions TEXT,
+    clipping_applied BOOLEAN NOT NULL DEFAULT FALSE,
+    mae NUMERIC(16, 4),
+    rmse NUMERIC(16, 4),
+    mape_pct NUMERIC(12, 4),
+    smape_pct NUMERIC(12, 4),
+    forecast_bias NUMERIC(16, 4),
+    historical_tail_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sf_runs_outlet ON sales_forecast_runs(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_sf_runs_freq ON sales_forecast_runs(frequency);
+CREATE INDEX IF NOT EXISTS idx_sf_runs_status ON sales_forecast_runs(status);
+CREATE INDEX IF NOT EXISTS idx_sf_runs_dsv ON sales_forecast_runs(dataset_version_id);
+CREATE INDEX IF NOT EXISTS idx_sf_runs_created ON sales_forecast_runs(created_at);
+
+CREATE TABLE IF NOT EXISTS sales_forecast_points (
+    id SERIAL PRIMARY KEY,
+    forecast_run_id INTEGER NOT NULL REFERENCES sales_forecast_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    step_index INTEGER NOT NULL,
+    target_period_date DATE NOT NULL,
+    predicted_sales NUMERIC(16, 4) NOT NULL,
+    raw_predicted_sales NUMERIC(16, 4) NOT NULL,
+    was_clipped BOOLEAN NOT NULL DEFAULT FALSE,
+    lower_bound NUMERIC(16, 4),
+    upper_bound NUMERIC(16, 4),
+    interval_coverage_pct NUMERIC(5, 2),
+    CONSTRAINT uq_sf_point_step UNIQUE (forecast_run_id, step_index)
+);
+CREATE INDEX IF NOT EXISTS idx_sf_pts_run ON sales_forecast_points(forecast_run_id);
+CREATE INDEX IF NOT EXISTS idx_sf_pts_outlet ON sales_forecast_points(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_sf_pts_date ON sales_forecast_points(target_period_date);
+
+CREATE TABLE IF NOT EXISTS sales_forecast_model_results (
+    id SERIAL PRIMARY KEY,
+    forecast_run_id INTEGER NOT NULL REFERENCES sales_forecast_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    model_name VARCHAR(80) NOT NULL,
+    model_version VARCHAR(40) NOT NULL DEFAULT 'v1.0',
+    model_family VARCHAR(30) NOT NULL DEFAULT 'baseline',
+    status VARCHAR(40) NOT NULL DEFAULT 'evaluated',
+    skip_reason TEXT,
+    is_selected BOOLEAN NOT NULL DEFAULT FALSE,
+    is_baseline BOOLEAN NOT NULL DEFAULT FALSE,
+    params_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    backtest_folds INTEGER NOT NULL DEFAULT 0,
+    backtest_samples INTEGER NOT NULL DEFAULT 0,
+    training_window_json JSONB,
+    validation_window_json JSONB,
+    mae NUMERIC(16, 4),
+    rmse NUMERIC(16, 4),
+    mape_pct NUMERIC(12, 4),
+    mape_zero_actuals_skipped INTEGER NOT NULL DEFAULT 0,
+    smape_pct NUMERIC(12, 4),
+    smape_zero_pairs_skipped INTEGER NOT NULL DEFAULT 0,
+    forecast_bias NUMERIC(16, 4),
+    evaluated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sf_mr_run ON sales_forecast_model_results(forecast_run_id);
+CREATE INDEX IF NOT EXISTS idx_sf_mr_outlet ON sales_forecast_model_results(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_sf_mr_model ON sales_forecast_model_results(model_name);
+
+-- ---------------------------------------------------------------------
+-- MODULE 5, PHASE 5.3: INVENTORY DEMAND & STOCKOUT RISK (75 -> 78 tables)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS inventory_demand_forecast_runs (
+    id SERIAL PRIMARY KEY,
+    demand_uid VARCHAR(64) NOT NULL UNIQUE,
+    idempotency_key VARCHAR(160) UNIQUE,
+    outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    frequency VARCHAR(20) NOT NULL DEFAULT 'daily',
+    horizon INTEGER NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'completed',
+    status_reason TEXT,
+    selected_model VARCHAR(80),
+    selected_model_version VARCHAR(40),
+    selection_method VARCHAR(50) NOT NULL DEFAULT 'expanding_window_backtest',
+    is_baseline_fallback BOOLEAN NOT NULL DEFAULT FALSE,
+    is_intermittent BOOLEAN NOT NULL DEFAULT FALSE,
+    zero_demand_ratio NUMERIC(6, 4) NOT NULL DEFAULT 0,
+    possible_censored_demand BOOLEAN NOT NULL DEFAULT TRUE,
+    censored_demand_note TEXT,
+    training_start DATE,
+    training_end DATE,
+    training_periods INTEGER NOT NULL DEFAULT 0,
+    observed_active_periods INTEGER NOT NULL DEFAULT 0,
+    zero_demand_periods INTEGER NOT NULL DEFAULT 0,
+    missing_calendar_periods INTEGER NOT NULL DEFAULT 0,
+    invalid_rows_excluded INTEGER NOT NULL DEFAULT 0,
+    duplicate_rows_excluded INTEGER NOT NULL DEFAULT 0,
+    total_forecast_demand NUMERIC(16, 4),
+    mae NUMERIC(16, 4),
+    rmse NUMERIC(16, 4),
+    mape_pct NUMERIC(12, 4),
+    smape_pct NUMERIC(12, 4),
+    forecast_bias NUMERIC(16, 4),
+    model_comparison_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    historical_tail_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_idf_runs_outlet ON inventory_demand_forecast_runs(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_idf_runs_product ON inventory_demand_forecast_runs(product_id);
+CREATE INDEX IF NOT EXISTS idx_idf_runs_outlet_prod ON inventory_demand_forecast_runs(outlet_id, product_id);
+CREATE INDEX IF NOT EXISTS idx_idf_runs_status ON inventory_demand_forecast_runs(status);
+CREATE INDEX IF NOT EXISTS idx_idf_runs_created ON inventory_demand_forecast_runs(created_at);
+
+CREATE TABLE IF NOT EXISTS inventory_demand_forecast_points (
+    id SERIAL PRIMARY KEY,
+    demand_run_id INTEGER NOT NULL REFERENCES inventory_demand_forecast_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    step_index INTEGER NOT NULL,
+    target_period_date DATE NOT NULL,
+    predicted_demand NUMERIC(16, 4) NOT NULL,
+    raw_predicted_demand NUMERIC(16, 4) NOT NULL,
+    was_clipped BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT uq_idf_point_step UNIQUE (demand_run_id, step_index)
+);
+CREATE INDEX IF NOT EXISTS idx_idf_pts_run ON inventory_demand_forecast_points(demand_run_id);
+CREATE INDEX IF NOT EXISTS idx_idf_pts_outlet ON inventory_demand_forecast_points(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_idf_pts_date ON inventory_demand_forecast_points(target_period_date);
+
+CREATE TABLE IF NOT EXISTS inventory_risk_assessments (
+    id SERIAL PRIMARY KEY,
+    assessment_uid VARCHAR(64) NOT NULL UNIQUE,
+    demand_run_id INTEGER NOT NULL REFERENCES inventory_demand_forecast_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    current_stock INTEGER NOT NULL,
+    reorder_level INTEGER NOT NULL DEFAULT 0,
+    forecast_horizon_demand NUMERIC(16, 4),
+    avg_daily_demand NUMERIC(16, 4),
+    estimated_days_of_cover NUMERIC(12, 2),
+    expected_depletion_date DATE,
+    stockout_risk_category VARCHAR(20) NOT NULL DEFAULT 'unknown',
+    suggested_replenishment_qty INTEGER,
+    replenishment_basis TEXT NOT NULL,
+    lead_time_days_used INTEGER,
+    safety_stock_used INTEGER,
+    is_advisory_only BOOLEAN NOT NULL DEFAULT TRUE,
+    assumptions_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_inv_risk_run ON inventory_risk_assessments(demand_run_id);
+CREATE INDEX IF NOT EXISTS idx_inv_risk_outlet ON inventory_risk_assessments(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_inv_risk_prod ON inventory_risk_assessments(product_id);
+CREATE INDEX IF NOT EXISTS idx_inv_risk_cat ON inventory_risk_assessments(stockout_risk_category);
+CREATE INDEX IF NOT EXISTS idx_inv_risk_created ON inventory_risk_assessments(created_at);
+
+-- ---------------------------------------------------------------------
+-- MODULE 5, PHASE 5.4: FORECAST ACCURACY & GOVERNANCE (78 -> 81 tables)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS forecast_actual_evaluations (
+    id SERIAL PRIMARY KEY,
+    evaluation_uid VARCHAR(64) NOT NULL UNIQUE,
+    forecast_type VARCHAR(30) NOT NULL,
+    forecast_run_id INTEGER NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    frequency VARCHAR(20) NOT NULL DEFAULT 'daily',
+    model_name VARCHAR(80),
+    model_version VARCHAR(40),
+    evaluation_state VARCHAR(30) NOT NULL DEFAULT 'pending_actuals',
+    total_forecast_points INTEGER NOT NULL DEFAULT 0,
+    evaluated_points_count INTEGER NOT NULL DEFAULT 0,
+    pending_points_count INTEGER NOT NULL DEFAULT 0,
+    missing_actual_points_count INTEGER NOT NULL DEFAULT 0,
+    possible_censored_demand BOOLEAN NOT NULL DEFAULT FALSE,
+    mae NUMERIC(16, 4),
+    rmse NUMERIC(16, 4),
+    wape_pct NUMERIC(12, 4),
+    wape_unavailable_reason TEXT,
+    accuracy_pct NUMERIC(12, 4),
+    mape_pct NUMERIC(12, 4),
+    mape_zero_actuals_skipped INTEGER NOT NULL DEFAULT 0,
+    smape_pct NUMERIC(12, 4),
+    smape_zero_pairs_skipped INTEGER NOT NULL DEFAULT 0,
+    forecast_bias NUMERIC(16, 4),
+    evaluation_window_start DATE,
+    evaluation_window_end DATE,
+    points_detail_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evaluated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    evaluated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fae_type_run UNIQUE (forecast_type, forecast_run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_fae_type ON forecast_actual_evaluations(forecast_type);
+CREATE INDEX IF NOT EXISTS idx_fae_outlet ON forecast_actual_evaluations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_fae_product ON forecast_actual_evaluations(product_id);
+CREATE INDEX IF NOT EXISTS idx_fae_model ON forecast_actual_evaluations(model_name);
+CREATE INDEX IF NOT EXISTS idx_fae_state ON forecast_actual_evaluations(evaluation_state);
+CREATE INDEX IF NOT EXISTS idx_fae_time ON forecast_actual_evaluations(evaluated_at);
+
+CREATE TABLE IF NOT EXISTS forecast_governance_decisions (
+    id SERIAL PRIMARY KEY,
+    decision_uid VARCHAR(64) NOT NULL UNIQUE,
+    forecast_type VARCHAR(30) NOT NULL,
+    model_name VARCHAR(80) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    status_before VARCHAR(30),
+    status_after VARCHAR(30) NOT NULL,
+    evaluated_observations INTEGER NOT NULL DEFAULT 0,
+    evaluation_runs_count INTEGER NOT NULL DEFAULT 0,
+    mae NUMERIC(16, 4),
+    rmse NUMERIC(16, 4),
+    wape_pct NUMERIC(12, 4),
+    forecast_bias NUMERIC(16, 4),
+    baseline_wape_pct NUMERIC(12, 4),
+    thresholds_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evaluation_window_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    reason TEXT NOT NULL,
+    is_advisory_only BOOLEAN NOT NULL DEFAULT TRUE,
+    decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_fgd_type_model ON forecast_governance_decisions(forecast_type, model_name);
+CREATE INDEX IF NOT EXISTS idx_fgd_outlet ON forecast_governance_decisions(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_fgd_status ON forecast_governance_decisions(status_after);
+CREATE INDEX IF NOT EXISTS idx_fgd_time ON forecast_governance_decisions(decided_at);
+
+CREATE TABLE IF NOT EXISTS forecast_drift_events (
+    id SERIAL PRIMARY KEY,
+    drift_uid VARCHAR(64) NOT NULL UNIQUE,
+    dedup_key VARCHAR(200) NOT NULL UNIQUE,
+    forecast_type VARCHAR(30) NOT NULL,
+    model_name VARCHAR(80) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    drift_type VARCHAR(40) NOT NULL,
+    severity VARCHAR(20) NOT NULL DEFAULT 'medium',
+    status VARCHAR(20) NOT NULL DEFAULT 'active',
+    detection_method VARCHAR(40) NOT NULL DEFAULT 'operational_threshold',
+    recent_window_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    reference_window_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    recent_wape_pct NUMERIC(12, 4),
+    reference_wape_pct NUMERIC(12, 4),
+    recent_bias NUMERIC(16, 4),
+    recent_samples INTEGER NOT NULL DEFAULT 0,
+    reference_samples INTEGER NOT NULL DEFAULT 0,
+    explanation TEXT NOT NULL,
+    detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    recovered_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_fde_type_model ON forecast_drift_events(forecast_type, model_name);
+CREATE INDEX IF NOT EXISTS idx_fde_outlet ON forecast_drift_events(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_fde_status ON forecast_drift_events(status);
+CREATE INDEX IF NOT EXISTS idx_fde_time ON forecast_drift_events(detected_at);
+
+-- ---------------------------------------------------------------------
+-- MODULE 5, PHASE 5.5: PRESCRIPTIVE INTELLIGENCE & SCENARIOS (81 -> 84)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS prescriptive_recommendations (
+    id SERIAL PRIMARY KEY,
+    recommendation_uid VARCHAR(64) NOT NULL UNIQUE,
+    dedup_key VARCHAR(220) NOT NULL UNIQUE,
+    category VARCHAR(40) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    title VARCHAR(255) NOT NULL,
+    description TEXT NOT NULL,
+    recommended_action TEXT NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'generated',
+    priority VARCHAR(20) NOT NULL DEFAULT 'medium',
+    priority_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    priority_explanation TEXT NOT NULL,
+    confidence_level VARCHAR(20) NOT NULL DEFAULT 'low',
+    governance_status VARCHAR(30) NOT NULL DEFAULT 'insufficient_evidence',
+    drift_detected BOOLEAN NOT NULL DEFAULT FALSE,
+    expected_impact_json JSONB,
+    impact_basis TEXT,
+    evidence_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    assumptions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    uncertainty_note TEXT NOT NULL,
+    missing_inputs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    supporting_forecast_type VARCHAR(30),
+    supporting_forecast_id INTEGER,
+    supporting_evaluation_id INTEGER REFERENCES forecast_actual_evaluations(id) ON DELETE SET NULL,
+    supporting_governance_id INTEGER REFERENCES forecast_governance_decisions(id) ON DELETE SET NULL,
+    supporting_risk_id INTEGER REFERENCES inventory_risk_assessments(id) ON DELETE SET NULL,
+    rejection_reason TEXT,
+    completion_notes TEXT,
+    is_advisory_only BOOLEAN NOT NULL DEFAULT TRUE,
+    review_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMPTZ,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pr_cat ON prescriptive_recommendations(category);
+CREATE INDEX IF NOT EXISTS idx_pr_outlet ON prescriptive_recommendations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_pr_product ON prescriptive_recommendations(product_id);
+CREATE INDEX IF NOT EXISTS idx_pr_status ON prescriptive_recommendations(status);
+CREATE INDEX IF NOT EXISTS idx_pr_priority ON prescriptive_recommendations(priority);
+CREATE INDEX IF NOT EXISTS idx_pr_created ON prescriptive_recommendations(created_at);
+
+CREATE TABLE IF NOT EXISTS scenario_simulations (
+    id SERIAL PRIMARY KEY,
+    simulation_uid VARCHAR(64) NOT NULL UNIQUE,
+    scenario_type VARCHAR(30) NOT NULL,
+    scenario_name VARCHAR(60) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    baseline_ref_type VARCHAR(40) NOT NULL,
+    baseline_ref_id INTEGER NOT NULL,
+    assumptions_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    changed_inputs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    baseline_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    scenario_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    points_comparison_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    uncertainty_note TEXT NOT NULL,
+    is_simulation_only BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sc_sim_type ON scenario_simulations(scenario_type);
+CREATE INDEX IF NOT EXISTS idx_sc_sim_outlet ON scenario_simulations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_sc_sim_created ON scenario_simulations(created_at);
+
+CREATE TABLE IF NOT EXISTS recommendation_feedback (
+    id SERIAL PRIMARY KEY,
+    recommendation_id INTEGER NOT NULL REFERENCES prescriptive_recommendations(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    rating INTEGER,
+    comment TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rec_fb_rec ON recommendation_feedback(recommendation_id);
+CREATE INDEX IF NOT EXISTS idx_rec_fb_outlet ON recommendation_feedback(outlet_id);
+
+-- Module 5, Phase 5.6: Recommendation Outcome Tracking & Business Impact Measurement
+CREATE TABLE IF NOT EXISTS prescriptive_outcomes (
+    id SERIAL PRIMARY KEY,
+    outcome_uid VARCHAR(64) NOT NULL UNIQUE,
+    recommendation_id INTEGER NOT NULL REFERENCES prescriptive_recommendations(id) ON DELETE CASCADE,
+    network_region VARCHAR(50),
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    outcome_type VARCHAR(40) NOT NULL,
+    window_label VARCHAR(30) NOT NULL DEFAULT 'initial',
+    frequency VARCHAR(20) NOT NULL DEFAULT 'daily',
+    baseline_start DATE NOT NULL,
+    baseline_end DATE NOT NULL,
+    followup_start DATE NOT NULL,
+    followup_end DATE NOT NULL,
+    metric_name VARCHAR(60) NOT NULL,
+    metric_unit VARCHAR(30) NOT NULL,
+    baseline_metric NUMERIC(16, 4),
+    followup_metric NUMERIC(16, 4),
+    absolute_change NUMERIC(16, 4),
+    pct_change NUMERIC(12, 4),
+    baseline_obs_count INTEGER NOT NULL DEFAULT 0,
+    followup_obs_count INTEGER NOT NULL DEFAULT 0,
+    expected_impact_json JSONB,
+    observed_impact_json JSONB,
+    impact_comparison_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    outcome_status VARCHAR(40) NOT NULL DEFAULT 'awaiting_follow_up',
+    confidence_level VARCHAR(20) NOT NULL DEFAULT 'none',
+    data_completeness_pct NUMERIC(6, 2) NOT NULL DEFAULT 0,
+    missing_data_note TEXT,
+    attribution_limitation TEXT NOT NULL,
+    calculation_basis TEXT NOT NULL,
+    is_causal_claim BOOLEAN NOT NULL DEFAULT FALSE,
+    source_record_refs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    last_evaluated_at TIMESTAMPTZ,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_presc_outcome_rec_window UNIQUE (recommendation_id, window_label)
+);
+CREATE INDEX IF NOT EXISTS idx_po_rec ON prescriptive_outcomes(recommendation_id);
+CREATE INDEX IF NOT EXISTS idx_po_outlet ON prescriptive_outcomes(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_po_product ON prescriptive_outcomes(product_id);
+CREATE INDEX IF NOT EXISTS idx_po_region ON prescriptive_outcomes(network_region);
+CREATE INDEX IF NOT EXISTS idx_po_status ON prescriptive_outcomes(outcome_status);
+CREATE INDEX IF NOT EXISTS idx_po_type ON prescriptive_outcomes(outcome_type);
+CREATE INDEX IF NOT EXISTS idx_po_window ON prescriptive_outcomes(window_label);
+CREATE INDEX IF NOT EXISTS idx_po_created ON prescriptive_outcomes(created_at);
+
+CREATE TABLE IF NOT EXISTS prescriptive_outcome_observations (
+    id SERIAL PRIMARY KEY,
+    outcome_id INTEGER NOT NULL REFERENCES prescriptive_outcomes(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    observation_source VARCHAR(40) NOT NULL,
+    period_start DATE NOT NULL,
+    period_end DATE NOT NULL,
+    metric_name VARCHAR(60) NOT NULL,
+    metric_value NUMERIC(16, 4),
+    metric_unit VARCHAR(30) NOT NULL,
+    is_complete_period BOOLEAN NOT NULL DEFAULT TRUE,
+    possible_censored_demand BOOLEAN NOT NULL DEFAULT FALSE,
+    source_ref_type VARCHAR(40),
+    source_ref_id INTEGER,
+    note TEXT,
+    recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_presc_obs_dedup UNIQUE (outcome_id, period_start, observation_source, metric_name)
+);
+CREATE INDEX IF NOT EXISTS idx_poo_outcome ON prescriptive_outcome_observations(outcome_id);
+CREATE INDEX IF NOT EXISTS idx_poo_outlet ON prescriptive_outcome_observations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_poo_period ON prescriptive_outcome_observations(period_start);
+
+CREATE TABLE IF NOT EXISTS prescriptive_impact_assessments (
+    id SERIAL PRIMARY KEY,
+    assessment_uid VARCHAR(64) NOT NULL UNIQUE,
+    recommendation_id INTEGER NOT NULL REFERENCES prescriptive_recommendations(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    windows_evaluated INTEGER NOT NULL DEFAULT 0,
+    windows_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    sustained_status VARCHAR(40) NOT NULL DEFAULT 'insufficient_history',
+    reversal_detected BOOLEAN NOT NULL DEFAULT FALSE,
+    repeated_weak_pattern BOOLEAN NOT NULL DEFAULT FALSE,
+    advisory_feedback_note TEXT NOT NULL,
+    missing_history_note TEXT,
+    evaluated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    evaluated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_presc_impact_rec UNIQUE (recommendation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pia_outlet ON prescriptive_impact_assessments(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_pia_sustained ON prescriptive_impact_assessments(sustained_status);
+CREATE INDEX IF NOT EXISTS idx_pia_evaluated ON prescriptive_impact_assessments(evaluated_at);

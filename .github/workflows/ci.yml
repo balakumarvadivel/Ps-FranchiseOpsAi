@@ -2,7 +2,7 @@ name: FranchiseOps AI CI
 
 on:
   push:
-    branches: [main, master, feature/phase-4-7-integrations]
+    branches: [main, master, feature/phase-4-7-integrations, feature/phase-6-integrated-platform]
   pull_request:
     branches: [main, master]
   workflow_dispatch:
@@ -97,7 +97,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --no-cache-dir -r requirements.txt "redis>=5.0.0" websockets
-      - name: Apply schema.sql & check Phase 4.4 / 4.7 / 4.8 migration idempotency + rollback drill
+      - name: Apply schema.sql & check Phase 4.4 / 4.7 / 4.8 / 4.9 migration idempotency + rollback drill
         env:
           PGPASSWORD: ci_ephemeral_password
           MIG_DRILL_URL: postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_mig_drill
@@ -109,23 +109,63 @@ jobs:
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_1_predictive_foundation.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_1_predictive_foundation.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_2_sales_forecasting.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_2_sales_forecasting.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_3_inventory_demand.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_3_inventory_demand.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_4_forecast_governance.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_4_forecast_governance.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_5_prescriptive_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_5_prescriptive_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_6_outcome_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_6_outcome_intelligence.sql
           createdb -h 127.0.0.1 -U ci_user franchiseops_mig_drill
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/schema.sql
-          # Phase 4.7 idempotency & rollback drill (67 -> 59 -> 67)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
+          # Phase 4.7 idempotency & rollback drill (91 -> 91 -> 83 -> 91)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS connector_delivery_attempts, connector_events, connector_sync_checkpoints, connector_sync_runs, connector_health_checks, connector_configuration_versions, connector_credential_references, integration_connectors;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "59"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "83"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
-          # Phase 4.8 idempotency & rollback drill (67 -> 67 -> 57 -> 67)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
+          # Phase 4.8 idempotency & rollback drill (91 -> 91 -> 81 -> 91)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS llm_call_ledger, autonomy_emergency_switches, autonomy_policies, recommendation_outcomes, decision_reports, investigation_conflicts, investigation_evidence, agent_findings, investigation_tasks, agent_investigations;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "57"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "81"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
+          # Phase 4.9 idempotency & rollback drill (91 -> 91 -> 87 -> 91)
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS recovery_attempts, circuit_breaker_states, operational_incidents, operational_telemetry_events;"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "87"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
+          # Module 5 (Phases 5.1-5.6) idempotency & rollback drill (91 -> 91 -> 71 -> 91)
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_1_predictive_foundation.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_2_sales_forecasting.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_3_inventory_demand.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_4_forecast_governance.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_5_prescriptive_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_6_outcome_intelligence.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS prescriptive_impact_assessments, prescriptive_outcome_observations, prescriptive_outcomes, recommendation_feedback, scenario_simulations, prescriptive_recommendations, forecast_drift_events, forecast_governance_decisions, forecast_actual_evaluations, inventory_risk_assessments, inventory_demand_forecast_points, inventory_demand_forecast_runs, sales_forecast_model_results, sales_forecast_points, sales_forecast_runs, predictive_model_evaluations, predictive_data_quality_reports, predictive_dataset_versions, predictive_datasets, predictive_feature_definitions;"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "71"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_1_predictive_foundation.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_2_sales_forecasting.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_3_inventory_demand.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_4_forecast_governance.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_5_prescriptive_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_6_outcome_intelligence.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
           python -c "
           import os
           from sqlalchemy import create_engine, inspect
@@ -134,10 +174,10 @@ jobs:
           eng = create_engine(os.environ['MIG_DRILL_URL'])
           schema_t = set(inspect(eng).get_table_names(schema='public'))
           orm_t = set(Base.metadata.tables.keys())
-          assert len(schema_t) == 67 and len(orm_t) == 67, (len(schema_t), len(orm_t))
+          assert len(schema_t) == 91 and len(orm_t) == 91, (len(schema_t), len(orm_t))
           assert schema_t == orm_t, (sorted(schema_t - orm_t), sorted(orm_t - schema_t))
           eng.dispose()
-          print('PG_MIGRATION_PARITY_OK=67')
+          print('PG_MIGRATION_PARITY_OK=91')
           "
       - name: Run full PostgreSQL 18 pytest suite
         env:
@@ -210,6 +250,7 @@ jobs:
   playwright-e2e:
     name: Playwright End-to-End Regression
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     needs: [frontend, backend-sqlite]
     services:
       postgres:
@@ -236,33 +277,77 @@ jobs:
       - run: pip install --no-cache-dir -r backend/requirements.txt playwright
       - run: playwright install --with-deps chromium
       - run: npm ci --prefix frontend
-      - name: Apply schema & run Phase 4.5 and Phase 4.7 E2E suites (isolated DBs)
+      - name: Apply schema & run Phase 4.5, 4.7, 4.9, 5.5, 5.6 & 6.1.1 E2E suites (isolated DBs)
         env:
           PGPASSWORD: ci_ephemeral_password
           SECRET_KEY: ci-ephemeral-secret-key-not-for-production-use-32c
           FRONTEND_ORIGINS: '["http://127.0.0.1:5175","http://localhost:5175"]'
           RATE_LIMIT_ENABLED: "false"
+          ENV: test
+          SCHEDULER_ENABLED: "false"
           VITE_API_BASE_URL: http://127.0.0.1:8012/api/v1
           E2E_BACKEND_URL: http://127.0.0.1:8012
           E2E_FRONTEND_URL: http://127.0.0.1:5175
         run: |
-          psql -h 127.0.0.1 -U ci_user -d franchiseops_e2e -v ON_ERROR_STOP=1 -f database/schema.sql
-          (cd frontend && npx vite --host 127.0.0.1 --port 5175) &
+          set -euo pipefail
+          (cd frontend && npx vite --host 127.0.0.1 --port 5175 --strictPort) &
           FE_PID=$!
           BE_PID=""
-          trap 'kill $BE_PID $FE_PID 2>/dev/null || true' EXIT
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:5175/login && break; sleep 1; done
+          cleanup() {
+            if [ -n "${BE_PID:-}" ]; then
+              kill "$BE_PID" 2>/dev/null || true
+              wait "$BE_PID" 2>/dev/null || true
+            fi
+            kill "$FE_PID" 2>/dev/null || true
+            wait "$FE_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
-          (cd backend && DATABASE_URL=postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_e2e python -m uvicorn app.main:app --host 127.0.0.1 --port 8012 --log-level warning) &
-          BE_PID=$!
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8012/health && break; sleep 1; done
-          python backend/tests/e2e_browser_phase4_5.py
-          kill $BE_PID 2>/dev/null || true
-          wait $BE_PID 2>/dev/null || true
+          FE_READY=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5175/login >/dev/null; then
+              FE_READY=1
+              break
+            fi
+            sleep 1
+          done
+          test "$FE_READY" = "1"
 
-          createdb -h 127.0.0.1 -U ci_user franchiseops_e2e_p47
-          psql -h 127.0.0.1 -U ci_user -d franchiseops_e2e_p47 -v ON_ERROR_STOP=1 -f database/schema.sql
-          (cd backend && DATABASE_URL=postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_e2e_p47 python -m uvicorn app.main:app --host 127.0.0.1 --port 8012 --log-level warning) &
-          BE_PID=$!
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8012/health && break; sleep 1; done
-          python backend/tests/e2e_browser_phase4_7.py
+          run_e2e_suite() {
+            local label="$1"
+            local db_name="$2"
+            local script_path="$3"
+            local db_url="postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/${db_name}"
+            echo "::group::E2E ${label} (${script_path})"
+            if [ "$db_name" != "franchiseops_e2e" ]; then
+              createdb -h 127.0.0.1 -U ci_user "$db_name"
+            fi
+            psql -h 127.0.0.1 -U ci_user -d "$db_name" -v ON_ERROR_STOP=1 -f database/schema.sql
+            test "$(psql -h 127.0.0.1 -U ci_user -d "$db_name" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
+            (cd backend && DATABASE_URL="$db_url" python -m uvicorn app.main:app --host 127.0.0.1 --port 8012 --log-level warning) &
+            BE_PID=$!
+            local be_ready=0
+            for i in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1:8012/health >/dev/null; then
+                be_ready=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$be_ready" != "1" ]; then
+              echo "Backend failed to become ready for ${label}"
+              exit 1
+            fi
+            DATABASE_URL="$db_url" python "$script_path"
+            kill "$BE_PID" 2>/dev/null || true
+            wait "$BE_PID" 2>/dev/null || true
+            BE_PID=""
+            echo "::endgroup::"
+          }
+
+          run_e2e_suite "Phase 4.5" "franchiseops_e2e" "backend/tests/e2e_browser_phase4_5.py"
+          run_e2e_suite "Phase 4.7" "franchiseops_e2e_p47" "backend/tests/e2e_browser_phase4_7.py"
+          run_e2e_suite "Phase 4.9 Operations Center" "franchiseops_e2e_p49" "backend/tests/e2e_browser_phase4_9.py"
+          run_e2e_suite "Phase 5.5 Prescriptive Intelligence" "franchiseops_e2e_p55" "backend/tests/e2e_browser_phase5_5.py"
+          run_e2e_suite "Phase 5.6 Outcome Intelligence" "franchiseops_e2e_p56" "backend/tests/e2e_browser_phase5_6.py"
+          run_e2e_suite "Phase 6.1.1 Cross-Center Navigation" "franchiseops_e2e_p611" "backend/tests/e2e_browser_phase6_1_cross_center.py"

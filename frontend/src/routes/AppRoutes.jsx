@@ -27,6 +27,8 @@ const ApprovalInbox = lazy(() => import("../pages/approvals/ApprovalInbox"));
 const ActionCenter = lazy(() => import("../pages/actions/ActionCenter"));
 const AuditTrail = lazy(() => import("../pages/audit-trail/AuditTrail"));
 const IntegrationCenter = lazy(() => import("../pages/integrations/IntegrationCenter"));
+const OperationsCenter = lazy(() => import("../pages/operations/OperationsCenter"));
+const PredictiveCenter = lazy(() => import("../pages/predictive/PredictiveCenter"));
 const NotFound = lazy(() => import("../pages/NotFound"));
 
 function PageFallback() {
@@ -64,6 +66,8 @@ export function AppRoutes() {
           <Route path="actions" element={<ActionCenter />} />
           <Route path="audit-trail" element={<AuditTrail />} />
           <Route path="integrations" element={<IntegrationCenter />} />
+          <Route path="operations" element={<OperationsCenter />} />
+          <Route path="predictive" element={<PredictiveCenter />} />
           <Route path="data-validation" element={<DataValidation />} />
           <Route path="outlets" element={<OutletAgent />} />
           <Route path="inventory" element={<InventoryAgent />} />

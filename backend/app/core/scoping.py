@@ -28,6 +28,18 @@ from app.models.intelligence import (
     InvestigationConflict, DecisionReport, RecommendationOutcome,
     AutonomyPolicy, LLMCallLedger,
 )
+from app.models.operations import (
+    OperationalTelemetryEvent, OperationalIncident, RecoveryAttempt,
+)
+from app.models.predictive import (
+    PredictiveDataset, PredictiveDatasetVersion,
+    PredictiveDataQualityReport, PredictiveModelEvaluation,
+    SalesForecastRun, SalesForecastPoint, SalesForecastModelResult,
+    InventoryDemandForecastRun, InventoryDemandForecastPoint, InventoryRiskAssessment,
+    ForecastActualEvaluation, ForecastGovernanceDecision, ForecastDriftEvent,
+    PrescriptiveRecommendation, ScenarioSimulation, RecommendationFeedback,
+    PrescriptiveOutcome, PrescriptiveOutcomeObservation, PrescriptiveImpactAssessment,
+)
 
 # Every model with a direct outlet_id column. Order doesn't matter.
 SCOPED_MODELS: dict[str, Type] = {
@@ -60,6 +72,28 @@ SCOPED_MODELS: dict[str, Type] = {
     "RecommendationOutcome": RecommendationOutcome,
     "AutonomyPolicy": AutonomyPolicy,
     "LLMCallLedger": LLMCallLedger,
+    "OperationalTelemetryEvent": OperationalTelemetryEvent,
+    "OperationalIncident": OperationalIncident,
+    "RecoveryAttempt": RecoveryAttempt,
+    "PredictiveDataset": PredictiveDataset,
+    "PredictiveDatasetVersion": PredictiveDatasetVersion,
+    "PredictiveDataQualityReport": PredictiveDataQualityReport,
+    "PredictiveModelEvaluation": PredictiveModelEvaluation,
+    "SalesForecastRun": SalesForecastRun,
+    "SalesForecastPoint": SalesForecastPoint,
+    "SalesForecastModelResult": SalesForecastModelResult,
+    "InventoryDemandForecastRun": InventoryDemandForecastRun,
+    "InventoryDemandForecastPoint": InventoryDemandForecastPoint,
+    "InventoryRiskAssessment": InventoryRiskAssessment,
+    "ForecastActualEvaluation": ForecastActualEvaluation,
+    "ForecastGovernanceDecision": ForecastGovernanceDecision,
+    "ForecastDriftEvent": ForecastDriftEvent,
+    "PrescriptiveRecommendation": PrescriptiveRecommendation,
+    "ScenarioSimulation": ScenarioSimulation,
+    "RecommendationFeedback": RecommendationFeedback,
+    "PrescriptiveOutcome": PrescriptiveOutcome,
+    "PrescriptiveOutcomeObservation": PrescriptiveOutcomeObservation,
+    "PrescriptiveImpactAssessment": PrescriptiveImpactAssessment,
 }
 
 
@@ -86,6 +120,13 @@ def apply_outlet_scope(query: Query, model: Type, allowed_outlet_ids: list[int] 
         AgentInvestigation, InvestigationTask, AgentFinding, InvestigationEvidence,
         InvestigationConflict, DecisionReport, RecommendationOutcome,
         AutonomyPolicy, LLMCallLedger,
+        OperationalTelemetryEvent, OperationalIncident, RecoveryAttempt,
+        PredictiveDataset, PredictiveDatasetVersion,
+        PredictiveDataQualityReport, PredictiveModelEvaluation,
+        SalesForecastRun, SalesForecastPoint, SalesForecastModelResult,
+        ForecastActualEvaluation, ForecastGovernanceDecision, ForecastDriftEvent,
+        PrescriptiveRecommendation, ScenarioSimulation, RecommendationFeedback,
+        PrescriptiveOutcome, PrescriptiveOutcomeObservation, PrescriptiveImpactAssessment,
     )
     if nullable_ok:
         return query.filter(model.outlet_id.in_(allowed_outlet_ids) | model.outlet_id.is_(None))

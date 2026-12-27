@@ -36,6 +36,14 @@ SCOPED_MODEL_NAMES = {
     "AgentInvestigation", "InvestigationTask", "AgentFinding", "InvestigationEvidence",
     "InvestigationConflict", "DecisionReport", "RecommendationOutcome",
     "AutonomyPolicy", "LLMCallLedger",
+    "OperationalTelemetryEvent", "OperationalIncident", "RecoveryAttempt",
+    "PredictiveDataset", "PredictiveDatasetVersion",
+    "PredictiveDataQualityReport", "PredictiveModelEvaluation",
+    "SalesForecastRun", "SalesForecastPoint", "SalesForecastModelResult",
+    "InventoryDemandForecastRun", "InventoryDemandForecastPoint", "InventoryRiskAssessment",
+    "ForecastActualEvaluation", "ForecastGovernanceDecision", "ForecastDriftEvent",
+    "PrescriptiveRecommendation", "ScenarioSimulation", "RecommendationFeedback",
+    "PrescriptiveOutcome", "PrescriptiveOutcomeObservation", "PrescriptiveImpactAssessment",
 }
 
 SCOPE_MARKERS = {"scoped_outlet_ids", "apply_outlet_scope", "_assert_outlet_access"}
