@@ -6,6 +6,7 @@ import { PageHeader } from "../../components/common/PageHeader";
 import { GlassCard } from "../../components/common/GlassCard";
 import { HealthGauge } from "../../components/common/HealthGauge";
 import { AISummaryBanner } from "../../components/ai/AIInsightCard";
+import { IntelligenceOperationsHub } from "../../components/ai/IntelligenceOperationsHub";
 import { ProgressBar } from "../../components/common/ProgressBar";
 import { StatusBadge } from "../../components/common/StatusBadge";
 import { CardSkeleton, ErrorState, EmptyState } from "../../components/common/States";
@@ -275,6 +276,8 @@ export default function IntelligenceEngine() {
           </div>
         )}
       </GlassCard>
+
+      <IntelligenceOperationsHub />
     </div>
   );
 }

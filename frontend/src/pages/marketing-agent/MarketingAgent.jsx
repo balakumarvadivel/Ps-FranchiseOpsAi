@@ -13,6 +13,7 @@ import { ChartTooltip } from "../../components/charts/ChartTooltip";
 import { CardSkeleton, ErrorState, EmptyState } from "../../components/common/States";
 
 import { marketingService } from "../../services/staffMarketingAuditService";
+import { intelligenceService } from "../../services/intelligenceService";
 import { outletService } from "../../services/outletService";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
@@ -37,6 +38,7 @@ export default function MarketingAgent() {
   const segmentsQ = useQuery({ queryKey: ["marketing", "segments"], queryFn: () => marketingService.segments() });
   const budgetQ = useQuery({ queryKey: ["marketing", "budget-optimization"], queryFn: marketingService.budgetOptimization, retry: false });
   const outletsQ = useQuery({ queryKey: ["outlets", "list"], queryFn: () => outletService.list(), enabled: canCreate });
+  const mktIntelQ = useQuery({ queryKey: ["intelligence", "marketing-analysis"], queryFn: () => intelligenceService.marketingAnalysis() });
 
   const createMutation = useMutation({
     mutationFn: () => marketingService.createCampaign({
@@ -247,6 +249,45 @@ export default function MarketingAgent() {
             ]}
             rows={campaigns}
           />
+        )}
+      </GlassCard>
+
+      <GlassCard className="p-5">
+        <h2 className="font-semibold text-slate-900 dark:text-white mb-1">Inventory-Aware Marketing Intelligence (Phase 4.8.3)</h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">Cross-checks active promotions against live stock availability (no fabricated attribution or conversions).</p>
+        {mktIntelQ.isLoading ? <CardSkeleton /> : mktIntelQ.isError ? (
+          <ErrorState message="Couldn't load inventory-aware marketing analysis." onRetry={mktIntelQ.refetch} />
+        ) : mktIntelQ.data && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                <p className="text-[11px] text-slate-400">Stock-Constrained Ratio</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-100">{mktIntelQ.data.inventory_context?.stockout_ratio_pct ?? 0}%</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                <p className="text-[11px] text-slate-400">Constrained Campaigns</p>
+                <p className="font-semibold text-rose-600 dark:text-rose-400">{mktIntelQ.data.inventory_constrained_campaigns?.length || 0}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                <p className="text-[11px] text-slate-400">Overstock Opportunities</p>
+                <p className="font-semibold text-emerald-600 dark:text-emerald-400">{mktIntelQ.data.promotion_opportunities?.length || 0}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                <p className="text-[11px] text-slate-400">Data Completeness</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-100">{mktIntelQ.data.data_completeness ?? 0}%</p>
+              </div>
+            </div>
+            {(mktIntelQ.data.inventory_constrained_campaigns || []).length > 0 && (
+              <div className="rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/50 dark:bg-amber-500/10 p-3">
+                <p className="font-semibold text-amber-800 dark:text-amber-300 mb-1">Stock-Constraint Warnings</p>
+                {mktIntelQ.data.inventory_constrained_campaigns.map((w) => (
+                  <p key={w.campaign_id} className="text-amber-700 dark:text-amber-200">
+                    • {w.campaign_name}: {w.oos_count} OOS / {w.low_stock_count} low-stock SKU(s) ({w.stockout_ratio_pct}% constrained)
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </GlassCard>
     </div>

@@ -33,6 +33,9 @@ SCOPED_MODEL_NAMES = {
     "WorkflowInstance", "ApprovalPolicy", "ApprovalRequest",
     "ActionRecord", "PurchaseOrderDraft",
     "IntegrationConnector", "ConnectorEvent",
+    "AgentInvestigation", "InvestigationTask", "AgentFinding", "InvestigationEvidence",
+    "InvestigationConflict", "DecisionReport", "RecommendationOutcome",
+    "AutonomyPolicy", "LLMCallLedger",
 }
 
 SCOPE_MARKERS = {"scoped_outlet_ids", "apply_outlet_scope", "_assert_outlet_access"}

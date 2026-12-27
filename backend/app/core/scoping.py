@@ -23,6 +23,11 @@ from app.models.workflows import WorkflowInstance
 from app.models.approvals import ApprovalPolicy, ApprovalRequest
 from app.models.actions import ActionRecord, PurchaseOrderDraft
 from app.models.integrations import IntegrationConnector, ConnectorEvent
+from app.models.intelligence import (
+    AgentInvestigation, InvestigationTask, AgentFinding, InvestigationEvidence,
+    InvestigationConflict, DecisionReport, RecommendationOutcome,
+    AutonomyPolicy, LLMCallLedger,
+)
 
 # Every model with a direct outlet_id column. Order doesn't matter.
 SCOPED_MODELS: dict[str, Type] = {
@@ -46,6 +51,15 @@ SCOPED_MODELS: dict[str, Type] = {
     "PurchaseOrderDraft": PurchaseOrderDraft,
     "IntegrationConnector": IntegrationConnector,
     "ConnectorEvent": ConnectorEvent,
+    "AgentInvestigation": AgentInvestigation,
+    "InvestigationTask": InvestigationTask,
+    "AgentFinding": AgentFinding,
+    "InvestigationEvidence": InvestigationEvidence,
+    "InvestigationConflict": InvestigationConflict,
+    "DecisionReport": DecisionReport,
+    "RecommendationOutcome": RecommendationOutcome,
+    "AutonomyPolicy": AutonomyPolicy,
+    "LLMCallLedger": LLMCallLedger,
 }
 
 
@@ -69,6 +83,9 @@ def apply_outlet_scope(query: Query, model: Type, allowed_outlet_ids: list[int] 
         AgentMessage, AgentCorrelation, ActionWorkflow, DecisionAuditLog,
         WorkflowInstance, ApprovalPolicy, ApprovalRequest, ActionRecord,
         IntegrationConnector, ConnectorEvent,
+        AgentInvestigation, InvestigationTask, AgentFinding, InvestigationEvidence,
+        InvestigationConflict, DecisionReport, RecommendationOutcome,
+        AutonomyPolicy, LLMCallLedger,
     )
     if nullable_ok:
         return query.filter(model.outlet_id.in_(allowed_outlet_ids) | model.outlet_id.is_(None))

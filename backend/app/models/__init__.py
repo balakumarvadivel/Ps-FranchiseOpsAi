@@ -23,3 +23,8 @@ from app.models.integrations import (  # noqa: F401
     ConnectorHealthCheck, ConnectorSyncRun, ConnectorSyncCheckpoint,
     ConnectorEvent, ConnectorDeliveryAttempt,
 )
+from app.models.intelligence import (  # noqa: F401
+    AgentInvestigation, InvestigationTask, AgentFinding, InvestigationEvidence,
+    InvestigationConflict, DecisionReport, RecommendationOutcome,
+    AutonomyPolicy, AutonomyEmergencySwitch, LLMCallLedger,
+)

@@ -36,7 +36,7 @@ export function LiveEventsProvider({ children }) {
           [
             "agents", "alerts", "notifications", "recommendations",
             "approvals", "actions", "workflows", "audit-trail", "integrations",
-            "outlets", "sales", "inventory", "staff", "marketing", "audits", "ai",
+            "outlets", "sales", "inventory", "staff", "marketing", "audits", "ai", "intelligence",
           ].forEach((key) => {
             queryClient.invalidateQueries({ queryKey: [key] });
           });
@@ -148,6 +148,16 @@ export function LiveEventsProvider({ children }) {
         if (type === "connector.sync_completed" || type === "connector.sync_partially_completed") {
           queryClient.invalidateQueries({ queryKey: ["inventory"] });
         }
+      }
+      if (
+        type.startsWith("investigation.") ||
+        type.startsWith("finding.") ||
+        type.startsWith("conflict.") ||
+        type.startsWith("decision.") ||
+        type.startsWith("autonomy.")
+      ) {
+        queryClient.invalidateQueries({ queryKey: ["intelligence"] });
+        queryClient.invalidateQueries({ queryKey: ["audit-trail"] });
       }
     });
 

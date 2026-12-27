@@ -16,6 +16,7 @@ import { CardSkeleton, ErrorState } from "../../components/common/States";
 
 import { outletService, salesService } from "../../services/outletService";
 import { aiService } from "../../services/aiService";
+import { intelligenceService } from "../../services/intelligenceService";
 import { compactCurrency } from "../../utils/formatters";
 
 const PERIODS = ["Daily", "Weekly", "Monthly", "Yearly"];
@@ -26,6 +27,7 @@ export default function OutletAgent() {
   const [period, setPeriod] = useState("Monthly");
   const [forecastRange, setForecastRange] = useState("30D");
   const [dateRange, setDateRange] = useState({ from: null, to: null });
+  const [diagOutletId, setDiagOutletId] = useState("");
 
   const rankingQ = useQuery({ queryKey: ["outlets", "ranking", 30], queryFn: () => outletService.ranking(30) });
   const trendQ = useQuery({
@@ -40,6 +42,11 @@ export default function OutletAgent() {
     queryKey: ["ai", "forecast", forecastRange],
     queryFn: () => aiService.forecastRevenue({ range: forecastRange }),
     retry: false,
+  });
+  const outletDiagQ = useQuery({
+    queryKey: ["intelligence", "outlet-analysis", diagOutletId],
+    queryFn: () => intelligenceService.outletAnalysis(Number(diagOutletId), 30),
+    enabled: !!diagOutletId,
   });
 
   const outlets = rankingQ.data || [];
@@ -238,6 +245,51 @@ export default function OutletAgent() {
         )}
       </GlassCard>
       </div>
+
+      <GlassCard className="p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 className="font-semibold text-slate-900 dark:text-white">Intelligent Outlet Diagnostics (Phase 4.8.2)</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Statistical trend regression, volatility (CV%), Z-score/IQR anomalies, and scoped peer comparison.</p>
+          </div>
+          <select
+            value={diagOutletId}
+            onChange={(e) => setDiagOutletId(e.target.value)}
+            className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+          >
+            <option value="">Select an outlet...</option>
+            {outlets.map((o) => <option key={o.outlet_id ?? o.id} value={o.outlet_id ?? o.id}>{o.name}</option>)}
+          </select>
+        </div>
+        {!diagOutletId ? (
+          <p className="text-xs text-slate-400">Choose an outlet above to inspect live statistical diagnostics.</p>
+        ) : outletDiagQ.isLoading ? <CardSkeleton /> : outletDiagQ.isError ? (
+          <ErrorState message="Couldn't load outlet diagnostics." onRetry={outletDiagQ.refetch} />
+        ) : outletDiagQ.data && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-[11px] text-slate-400">Trend Direction</p>
+              <p className="font-semibold text-slate-800 dark:text-slate-100 capitalize">{outletDiagQ.data.trend?.direction}</p>
+              <p className="text-[11px] text-slate-400">R²: {outletDiagQ.data.trend?.r_squared ?? "N/A"}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-[11px] text-slate-400">Sales Volatility (CV)</p>
+              <p className="font-semibold text-slate-800 dark:text-slate-100">{outletDiagQ.data.sales_volatility_cv_pct != null ? `${outletDiagQ.data.sales_volatility_cv_pct}%` : "N/A"}</p>
+              <p className="text-[11px] text-slate-400">{outletDiagQ.data.active_sale_days} active day(s)</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-[11px] text-slate-400">Anomalies (Z+IQR)</p>
+              <p className="font-semibold text-slate-800 dark:text-slate-100">{outletDiagQ.data.anomaly_detection_eligible ? outletDiagQ.data.anomalies.length : "Insufficient data"}</p>
+              <p className="text-[11px] text-slate-400">Completeness: {outletDiagQ.data.data_completeness}%</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-[11px] text-slate-400">Vs Authorized Peers</p>
+              <p className="font-semibold text-slate-800 dark:text-slate-100">{outletDiagQ.data.peer_comparison?.variance_vs_peer_pct != null ? `${outletDiagQ.data.peer_comparison.variance_vs_peer_pct}%` : "N/A"}</p>
+              <p className="text-[11px] text-slate-400">{outletDiagQ.data.peer_comparison?.peer_count || 0} peer(s)</p>
+            </div>
+          </div>
+        )}
+      </GlassCard>
     </div>
   );
 }

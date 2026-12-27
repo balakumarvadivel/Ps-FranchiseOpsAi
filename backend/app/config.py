@@ -42,6 +42,17 @@ class Settings(BaseSettings):
     REDIS_URL: str = ""
     REDIS_CHANNEL: str = "franchiseops:realtime:events"
 
+    # Phase 4.8: Provider-neutral Reasoning / LLM Controls (deterministic-first)
+    LLM_PROVIDER_MODE: str = "disabled"  # disabled | external (never sends requests when disabled)
+    LLM_PROVIDER_NAME: str = "none"
+    LLM_MODEL_NAME: str = ""
+    LLM_TIMEOUT_SECONDS: int = 15
+    LLM_MAX_RETRIES: int = 1
+    LLM_DAILY_TOKEN_BUDGET: int = 0
+
+    # Phase 4.8.6: Controlled Autonomy (human approval authoritative by default)
+    AUTONOMY_MODE: str = "advisory"  # advisory | approval_required | restricted_low_risk_auto
+
     # Email (optional — password reset falls back to returning the token
     # directly in the API response only outside production when unconfigured)
     SMTP_HOST: str = ""
