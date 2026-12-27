@@ -97,7 +97,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --no-cache-dir -r requirements.txt "redis>=5.0.0" websockets
-      - name: Apply schema.sql & check Phase 4.4 / 4.7 migration idempotency + rollback drill
+      - name: Apply schema.sql & check Phase 4.4 / 4.7 / 4.8 migration idempotency + rollback drill
         env:
           PGPASSWORD: ci_ephemeral_password
           MIG_DRILL_URL: postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_mig_drill
@@ -107,15 +107,25 @@ jobs:
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_4_action_engine.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
           createdb -h 127.0.0.1 -U ci_user franchiseops_mig_drill
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/schema.sql
+          # Phase 4.7 idempotency & rollback drill (67 -> 59 -> 67)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "57"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS connector_delivery_attempts, connector_events, connector_sync_checkpoints, connector_sync_runs, connector_health_checks, connector_configuration_versions, connector_credential_references, integration_connectors;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "49"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "59"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
+          # Phase 4.8 idempotency & rollback drill (67 -> 67 -> 57 -> 67)
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS llm_call_ledger, autonomy_emergency_switches, autonomy_policies, recommendation_outcomes, decision_reports, investigation_conflicts, investigation_evidence, agent_findings, investigation_tasks, agent_investigations;"
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "57"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "67"
           python -c "
           import os
           from sqlalchemy import create_engine, inspect
@@ -124,10 +134,10 @@ jobs:
           eng = create_engine(os.environ['MIG_DRILL_URL'])
           schema_t = set(inspect(eng).get_table_names(schema='public'))
           orm_t = set(Base.metadata.tables.keys())
-          assert len(schema_t) == 57 and len(orm_t) == 57, (len(schema_t), len(orm_t))
+          assert len(schema_t) == 67 and len(orm_t) == 67, (len(schema_t), len(orm_t))
           assert schema_t == orm_t, (sorted(schema_t - orm_t), sorted(orm_t - schema_t))
           eng.dispose()
-          print('PG_MIGRATION_PARITY_OK=57')
+          print('PG_MIGRATION_PARITY_OK=67')
           "
       - name: Run full PostgreSQL 18 pytest suite
         env:
