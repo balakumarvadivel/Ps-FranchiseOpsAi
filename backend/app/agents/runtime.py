@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents.base import AgentCancelledError, AgentContext, AgentResult, BaseAgent
@@ -131,7 +132,11 @@ def ensure_agents_seeded(db: Session) -> None:
             ))
         elif src["key"] == "smtp_email":
             row.status = desired_status
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Safe under concurrent cold-start seeding (e.g., /health + /agents in parallel)
+        db.rollback()
 
 
 def run_agent(
@@ -163,6 +168,22 @@ def run_agent(
             finished_at=datetime.now(timezone.utc), duration_ms=0,
             error_message="Agent is disabled by administrator.", analysis_method=agent.analysis_method,
             logs_json=["Agent skipped because it is currently disabled."],
+        )
+        db.add(ex)
+        db.commit()
+        db.refresh(ex)
+        return ex
+
+    # Enforce Phase 7.6 governance lifecycle across manual, event, and scheduled runs
+    from app.services.governance_eval.lifecycle import is_agent_governance_allowed
+    gov_ok, gov_reason = is_agent_governance_allowed(db, agent_key)
+    if not gov_ok:
+        ex = AgentExecution(
+            agent_key=agent_key, trigger_type=trigger_type, correlation_id=corr_id,
+            event_id=event_db_id, outlet_id=outlet_id, status="failed", attempt=1,
+            finished_at=datetime.now(timezone.utc), duration_ms=0,
+            error_message=gov_reason, analysis_method=agent.analysis_method,
+            logs_json=[gov_reason or "Agent blocked by governance policy."],
         )
         db.add(ex)
         db.commit()

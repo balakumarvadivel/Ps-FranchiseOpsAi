@@ -29,6 +29,7 @@ const AuditTrail = lazy(() => import("../pages/audit-trail/AuditTrail"));
 const IntegrationCenter = lazy(() => import("../pages/integrations/IntegrationCenter"));
 const OperationsCenter = lazy(() => import("../pages/operations/OperationsCenter"));
 const PredictiveCenter = lazy(() => import("../pages/predictive/PredictiveCenter"));
+const OrchestrationCenter = lazy(() => import("../pages/orchestration/OrchestrationCenter"));
 const NotFound = lazy(() => import("../pages/NotFound"));
 
 function PageFallback() {
@@ -68,6 +69,7 @@ export function AppRoutes() {
           <Route path="integrations" element={<IntegrationCenter />} />
           <Route path="operations" element={<OperationsCenter />} />
           <Route path="predictive" element={<PredictiveCenter />} />
+          <Route path="orchestration" element={<OrchestrationCenter />} />
           <Route path="data-validation" element={<DataValidation />} />
           <Route path="outlets" element={<OutletAgent />} />
           <Route path="inventory" element={<InventoryAgent />} />

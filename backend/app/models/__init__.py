@@ -41,3 +41,26 @@ from app.models.predictive import (  # noqa: F401
     PrescriptiveRecommendation, ScenarioSimulation, RecommendationFeedback,
     PrescriptiveOutcome, PrescriptiveOutcomeObservation, PrescriptiveImpactAssessment,
 )
+from app.models.orchestration import (  # noqa: F401
+    OrchestrationRun, OrchestrationTask, OrchestrationTaskDependency,
+    OrchestrationAgentExecution, OrchestrationResult, OrchestrationConflict,
+    OrchestrationStateTransition,
+    OrchestrationConflictResolution, OrchestrationReanalysisRequest,
+    OrchestrationActionProposal,
+)
+from app.models.collaboration import (  # noqa: F401
+    AgentCollaboration, AgentDelegationPolicy, AgentSharedContext,
+    AgentDelegation, AgentCollaborationMessage, AgentCollaborativeFinding,
+)
+from app.models.learning import (  # noqa: F401
+    AgentLearningFeedback, AgentLearningOutcome, AgentLearningEvaluation,
+    AgentLearningProfile, AgentLearningAuditEvent,
+)
+from app.models.risk_autonomy import (  # noqa: F401
+    RiskAssessment, ExecutionDecision, AutonomyPolicyVersion,
+    ExecutionRiskAuditEvent,
+)
+from app.models.governance_eval import (  # noqa: F401
+    AgentEvaluationRun, AgentEvaluationResult, AgentGovernanceState,
+    AgentGovernanceRequest, AgentGovernanceAuditEvent,
+)

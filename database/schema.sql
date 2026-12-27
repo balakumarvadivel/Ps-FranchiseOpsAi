@@ -2011,3 +2011,848 @@ CREATE TABLE IF NOT EXISTS prescriptive_impact_assessments (
 CREATE INDEX IF NOT EXISTS idx_pia_outlet ON prescriptive_impact_assessments(outlet_id);
 CREATE INDEX IF NOT EXISTS idx_pia_sustained ON prescriptive_impact_assessments(sustained_status);
 CREATE INDEX IF NOT EXISTS idx_pia_evaluated ON prescriptive_impact_assessments(evaluated_at);
+
+-- Module 7, Phase 7.1: Multi-Agent Orchestration & Coordination (7 tables)
+CREATE TABLE IF NOT EXISTS orchestration_runs (
+    id SERIAL PRIMARY KEY,
+    run_uid VARCHAR(64) NOT NULL UNIQUE,
+    correlation_id VARCHAR(64) NOT NULL,
+    idempotency_key VARCHAR(120) UNIQUE,
+    title VARCHAR(200) NOT NULL,
+    objective TEXT NOT NULL,
+    trigger_type VARCHAR(30) NOT NULL DEFAULT 'manual',
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    network_region VARCHAR(50),
+    status VARCHAR(30) NOT NULL DEFAULT 'CREATED',
+    priority VARCHAR(20) NOT NULL DEFAULT 'medium',
+    max_concurrency INTEGER NOT NULL DEFAULT 3,
+    max_retries INTEGER NOT NULL DEFAULT 2,
+    default_timeout_seconds INTEGER NOT NULL DEFAULT 30,
+    requires_human_review BOOLEAN NOT NULL DEFAULT FALSE,
+    approval_required BOOLEAN NOT NULL DEFAULT FALSE,
+    execution_plan_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    aggregated_result_json JSONB,
+    error_summary TEXT,
+    requested_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    cancelled_at TIMESTAMPTZ,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_uid ON orchestration_runs(run_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_corr ON orchestration_runs(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_outlet ON orchestration_runs(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_region ON orchestration_runs(network_region);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_status ON orchestration_runs(status);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_requested_by ON orchestration_runs(requested_by);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_created ON orchestration_runs(created_at);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_status_created ON orchestration_runs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_orch_runs_outlet_status ON orchestration_runs(outlet_id, status);
+
+CREATE TABLE IF NOT EXISTS orchestration_tasks (
+    id SERIAL PRIMARY KEY,
+    task_uid VARCHAR(64) NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    task_key VARCHAR(80) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    task_type VARCHAR(60) NOT NULL,
+    assigned_agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    priority INTEGER NOT NULL DEFAULT 50,
+    execution_order INTEGER NOT NULL DEFAULT 0,
+    status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+    inputs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    required_capabilities_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    timeout_seconds INTEGER NOT NULL DEFAULT 30,
+    max_retries INTEGER NOT NULL DEFAULT 2,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT,
+    started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_orch_task_run_key UNIQUE (run_id, task_key)
+);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_uid ON orchestration_tasks(task_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_run ON orchestration_tasks(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_type ON orchestration_tasks(task_type);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_agent ON orchestration_tasks(assigned_agent_key);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_outlet ON orchestration_tasks(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_status ON orchestration_tasks(status);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_run_order ON orchestration_tasks(run_id, execution_order);
+CREATE INDEX IF NOT EXISTS idx_orch_tasks_agent_status ON orchestration_tasks(assigned_agent_key, status);
+
+CREATE TABLE IF NOT EXISTS orchestration_task_dependencies (
+    id SERIAL PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES orchestration_tasks(id) ON DELETE CASCADE,
+    depends_on_task_id INTEGER NOT NULL REFERENCES orchestration_tasks(id) ON DELETE CASCADE,
+    dependency_type VARCHAR(20) NOT NULL DEFAULT 'required',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_orch_task_dep_edge UNIQUE (task_id, depends_on_task_id),
+    CONSTRAINT chk_orch_task_dep_no_self CHECK (task_id <> depends_on_task_id)
+);
+CREATE INDEX IF NOT EXISTS idx_orch_task_deps_run ON orchestration_task_dependencies(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_task_deps_task ON orchestration_task_dependencies(task_id);
+CREATE INDEX IF NOT EXISTS idx_orch_task_deps_parent ON orchestration_task_dependencies(depends_on_task_id);
+
+CREATE TABLE IF NOT EXISTS orchestration_agent_executions (
+    id SERIAL PRIMARY KEY,
+    execution_uid VARCHAR(64) NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES orchestration_tasks(id) ON DELETE CASCADE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    agent_execution_id INTEGER REFERENCES agent_executions(id) ON DELETE SET NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    status VARCHAR(20) NOT NULL DEFAULT 'RUNNING',
+    duration_ms NUMERIC(12, 2),
+    raw_output_json JSONB,
+    error_message TEXT,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at TIMESTAMPTZ,
+    CONSTRAINT uq_orch_agent_exec_task_attempt UNIQUE (task_id, attempt)
+);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_uid ON orchestration_agent_executions(execution_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_run ON orchestration_agent_executions(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_task ON orchestration_agent_executions(task_id);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_agent ON orchestration_agent_executions(agent_key);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_aeid ON orchestration_agent_executions(agent_execution_id);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_outlet ON orchestration_agent_executions(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_status ON orchestration_agent_executions(status);
+CREATE INDEX IF NOT EXISTS idx_orch_agent_exec_run_status ON orchestration_agent_executions(run_id, status);
+
+CREATE TABLE IF NOT EXISTS orchestration_results (
+    id SERIAL PRIMARY KEY,
+    result_uid VARCHAR(64) NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES orchestration_tasks(id) ON DELETE CASCADE,
+    agent_key VARCHAR(60) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    validation_status VARCHAR(20) NOT NULL DEFAULT 'VALID',
+    validation_errors_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    result_kind VARCHAR(30) NOT NULL DEFAULT 'fact',
+    signal_direction VARCHAR(40) NOT NULL DEFAULT 'neutral',
+    severity VARCHAR(20) NOT NULL DEFAULT 'info',
+    summary TEXT NOT NULL,
+    structured_data_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    confidence NUMERIC(5, 2),
+    data_timestamp TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_orch_result_task UNIQUE (task_id)
+);
+CREATE INDEX IF NOT EXISTS idx_orch_results_uid ON orchestration_results(result_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_results_run ON orchestration_results(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_results_agent ON orchestration_results(agent_key);
+CREATE INDEX IF NOT EXISTS idx_orch_results_outlet ON orchestration_results(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_results_valid ON orchestration_results(validation_status);
+CREATE INDEX IF NOT EXISTS idx_orch_results_kind ON orchestration_results(result_kind);
+CREATE INDEX IF NOT EXISTS idx_orch_results_sig ON orchestration_results(signal_direction);
+CREATE INDEX IF NOT EXISTS idx_orch_results_run_valid ON orchestration_results(run_id, validation_status);
+
+CREATE TABLE IF NOT EXISTS orchestration_conflicts (
+    id SERIAL PRIMARY KEY,
+    conflict_uid VARCHAR(64) NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    conflict_type VARCHAR(60) NOT NULL,
+    severity VARCHAR(20) NOT NULL DEFAULT 'high',
+    status VARCHAR(30) NOT NULL DEFAULT 'DETECTED',
+    title VARCHAR(255) NOT NULL,
+    description TEXT NOT NULL,
+    involved_agents_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    involved_result_uids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    resolution_strategy VARCHAR(60),
+    resolution_explanation TEXT,
+    winning_result_uid VARCHAR(64),
+    requires_human_review BOOLEAN NOT NULL DEFAULT FALSE,
+    resolved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_orch_conflicts_uid ON orchestration_conflicts(conflict_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_conflicts_run ON orchestration_conflicts(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_conflicts_outlet ON orchestration_conflicts(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_conflicts_type ON orchestration_conflicts(conflict_type);
+CREATE INDEX IF NOT EXISTS idx_orch_conflicts_status ON orchestration_conflicts(status);
+CREATE INDEX IF NOT EXISTS idx_orch_conflicts_run_status ON orchestration_conflicts(run_id, status);
+
+CREATE TABLE IF NOT EXISTS orchestration_state_transitions (
+    id SERIAL PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    from_state VARCHAR(30),
+    to_state VARCHAR(30) NOT NULL,
+    actor_type VARCHAR(30) NOT NULL DEFAULT 'system',
+    actor_label VARCHAR(150) NOT NULL DEFAULT 'orchestration_coordinator',
+    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reason TEXT,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    transitioned_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_orch_trans_run ON orchestration_state_transitions(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_trans_to_state ON orchestration_state_transitions(to_state);
+CREATE INDEX IF NOT EXISTS idx_orch_trans_run_time ON orchestration_state_transitions(run_id, transitioned_at);
+
+-- Module 7, Phase 7.2: Human Conflict Resolution & Controlled Action Proposal (3 tables)
+CREATE TABLE IF NOT EXISTS orchestration_conflict_resolutions (
+    id SERIAL PRIMARY KEY,
+    resolution_uid VARCHAR(64) NOT NULL UNIQUE,
+    conflict_id INTEGER NOT NULL REFERENCES orchestration_conflicts(id) ON DELETE CASCADE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    reviewer_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewer_email VARCHAR(255) NOT NULL,
+    decision_type VARCHAR(40) NOT NULL,
+    selected_result_uid VARCHAR(64),
+    selected_agent_key VARCHAR(60),
+    reason TEXT NOT NULL,
+    supporting_evidence_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    previous_conflict_status VARCHAR(30) NOT NULL,
+    resulting_conflict_status VARCHAR(30) NOT NULL,
+    idempotency_key VARCHAR(120) UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_orch_cres_uid ON orchestration_conflict_resolutions(resolution_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_cres_conflict ON orchestration_conflict_resolutions(conflict_id);
+CREATE INDEX IF NOT EXISTS idx_orch_cres_conflict_time ON orchestration_conflict_resolutions(conflict_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_orch_cres_run ON orchestration_conflict_resolutions(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_cres_outlet ON orchestration_conflict_resolutions(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_cres_reviewer ON orchestration_conflict_resolutions(reviewer_user_id);
+CREATE INDEX IF NOT EXISTS idx_orch_cres_decision ON orchestration_conflict_resolutions(decision_type);
+
+CREATE TABLE IF NOT EXISTS orchestration_reanalysis_requests (
+    id SERIAL PRIMARY KEY,
+    request_uid VARCHAR(64) NOT NULL UNIQUE,
+    original_run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    conflict_id INTEGER NOT NULL REFERENCES orchestration_conflicts(id) ON DELETE CASCADE,
+    new_run_id INTEGER REFERENCES orchestration_runs(id) ON DELETE SET NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    requested_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    requested_by_email VARCHAR(255) NOT NULL,
+    reason TEXT NOT NULL,
+    reconsideration_notes TEXT,
+    evidence_focus_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    reanalysis_depth INTEGER NOT NULL DEFAULT 1,
+    attempt_number INTEGER NOT NULL DEFAULT 1,
+    status VARCHAR(30) NOT NULL DEFAULT 'REQUESTED',
+    idempotency_key VARCHAR(120) UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_orch_reanalysis_conflict_attempt UNIQUE (conflict_id, attempt_number)
+);
+CREATE INDEX IF NOT EXISTS idx_orch_reanalysis_uid ON orchestration_reanalysis_requests(request_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_reanalysis_orig_run ON orchestration_reanalysis_requests(original_run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_reanalysis_conflict ON orchestration_reanalysis_requests(conflict_id);
+CREATE INDEX IF NOT EXISTS idx_orch_reanalysis_new_run ON orchestration_reanalysis_requests(new_run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_reanalysis_outlet ON orchestration_reanalysis_requests(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_reanalysis_req_by ON orchestration_reanalysis_requests(requested_by_user_id);
+CREATE INDEX IF NOT EXISTS idx_orch_reanalysis_status ON orchestration_reanalysis_requests(status);
+
+CREATE TABLE IF NOT EXISTS orchestration_action_proposals (
+    id SERIAL PRIMARY KEY,
+    proposal_uid VARCHAR(64) NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    conflict_id INTEGER REFERENCES orchestration_conflicts(id) ON DELETE SET NULL,
+    resolution_id INTEGER REFERENCES orchestration_conflict_resolutions(id) ON DELETE SET NULL,
+    source_task_id INTEGER REFERENCES orchestration_tasks(id) ON DELETE SET NULL,
+    source_result_uid VARCHAR(64) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    action_type VARCHAR(60) NOT NULL,
+    validated_payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    payload_hash VARCHAR(64) NOT NULL,
+    business_justification TEXT NOT NULL,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    estimated_cost NUMERIC(14, 2),
+    risk_class VARCHAR(20) NOT NULL,
+    approval_required BOOLEAN NOT NULL DEFAULT TRUE,
+    status VARCHAR(30) NOT NULL DEFAULT 'PROPOSED',
+    action_record_id INTEGER REFERENCES action_records(id) ON DELETE SET NULL,
+    approval_request_id INTEGER REFERENCES approval_requests(id) ON DELETE SET NULL,
+    workflow_instance_id INTEGER REFERENCES workflow_instances(id) ON DELETE SET NULL,
+    idempotency_key VARCHAR(120) UNIQUE,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by_email VARCHAR(255) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_uid ON orchestration_action_proposals(proposal_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_run ON orchestration_action_proposals(run_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_run_status ON orchestration_action_proposals(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_conflict ON orchestration_action_proposals(conflict_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_resolution ON orchestration_action_proposals(resolution_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_source_task ON orchestration_action_proposals(source_task_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_source_res ON orchestration_action_proposals(source_result_uid);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_outlet ON orchestration_action_proposals(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_action_type ON orchestration_action_proposals(action_type);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_hash ON orchestration_action_proposals(payload_hash);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_status ON orchestration_action_proposals(status);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_action_rec ON orchestration_action_proposals(action_record_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_approval ON orchestration_action_proposals(approval_request_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_workflow ON orchestration_action_proposals(workflow_instance_id);
+CREATE INDEX IF NOT EXISTS idx_orch_prop_created_by ON orchestration_action_proposals(created_by_user_id);
+
+-- Module 7, Phase 7.3: Agent Collaboration & Delegation (6 tables)
+CREATE TABLE IF NOT EXISTS agent_collaborations (
+    id SERIAL PRIMARY KEY,
+    collaboration_uid VARCHAR(64) NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    objective TEXT NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'CREATED',
+    participating_agents_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    missing_information_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    duplicate_evidence_count INTEGER NOT NULL DEFAULT 0,
+    requires_human_review BOOLEAN NOT NULL DEFAULT FALSE,
+    summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_agent_collab_run UNIQUE (run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_collab_uid ON agent_collaborations(collaboration_uid);
+CREATE INDEX IF NOT EXISTS idx_agent_collab_run ON agent_collaborations(run_id);
+CREATE INDEX IF NOT EXISTS idx_agent_collab_outlet ON agent_collaborations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_agent_collab_status ON agent_collaborations(status);
+CREATE INDEX IF NOT EXISTS idx_agent_collab_outlet_status ON agent_collaborations(outlet_id, status);
+
+CREATE TABLE IF NOT EXISTS agent_delegation_policies (
+    id SERIAL PRIMARY KEY,
+    policy_key VARCHAR(120) NOT NULL UNIQUE,
+    source_agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE CASCADE,
+    target_agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE CASCADE,
+    allowed_capabilities_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    max_depth INTEGER NOT NULL DEFAULT 2,
+    max_subtasks_per_parent INTEGER NOT NULL DEFAULT 4,
+    max_concurrent INTEGER NOT NULL DEFAULT 3,
+    timeout_seconds INTEGER NOT NULL DEFAULT 30,
+    max_retries INTEGER NOT NULL DEFAULT 2,
+    is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_deleg_policy_pair UNIQUE (source_agent_key, target_agent_key)
+);
+CREATE INDEX IF NOT EXISTS idx_deleg_policy_key ON agent_delegation_policies(policy_key);
+CREATE INDEX IF NOT EXISTS idx_deleg_policy_src ON agent_delegation_policies(source_agent_key);
+CREATE INDEX IF NOT EXISTS idx_deleg_policy_tgt ON agent_delegation_policies(target_agent_key);
+CREATE INDEX IF NOT EXISTS idx_deleg_policy_enabled ON agent_delegation_policies(is_enabled);
+
+CREATE TABLE IF NOT EXISTS agent_shared_contexts (
+    id SERIAL PRIMARY KEY,
+    context_uid VARCHAR(64) NOT NULL UNIQUE,
+    collaboration_id INTEGER NOT NULL REFERENCES agent_collaborations(id) ON DELETE CASCADE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    schema_version VARCHAR(20) NOT NULL DEFAULT '1.0',
+    owner_agent_key VARCHAR(60) NOT NULL,
+    approved_facts_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source_task_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    recommendation_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    is_sanitized BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_shared_ctx_uid ON agent_shared_contexts(context_uid);
+CREATE INDEX IF NOT EXISTS idx_shared_ctx_collab ON agent_shared_contexts(collaboration_id);
+CREATE INDEX IF NOT EXISTS idx_shared_ctx_collab_ver ON agent_shared_contexts(collaboration_id, version);
+CREATE INDEX IF NOT EXISTS idx_shared_ctx_run ON agent_shared_contexts(run_id);
+CREATE INDEX IF NOT EXISTS idx_shared_ctx_outlet ON agent_shared_contexts(outlet_id);
+
+CREATE TABLE IF NOT EXISTS agent_delegations (
+    id SERIAL PRIMARY KEY,
+    delegation_uid VARCHAR(64) NOT NULL UNIQUE,
+    collaboration_id INTEGER NOT NULL REFERENCES agent_collaborations(id) ON DELETE CASCADE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    parent_task_id INTEGER REFERENCES orchestration_tasks(id) ON DELETE SET NULL,
+    parent_delegation_id INTEGER REFERENCES agent_delegations(id) ON DELETE SET NULL,
+    requesting_agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    target_agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    purpose TEXT NOT NULL,
+    requested_capability VARCHAR(80) NOT NULL,
+    context_id INTEGER REFERENCES agent_shared_contexts(id) ON DELETE SET NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    priority INTEGER NOT NULL DEFAULT 50,
+    depth INTEGER NOT NULL DEFAULT 1,
+    max_depth INTEGER NOT NULL DEFAULT 2,
+    timeout_seconds INTEGER NOT NULL DEFAULT 30,
+    max_retries INTEGER NOT NULL DEFAULT 2,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    status VARCHAR(30) NOT NULL DEFAULT 'CREATED',
+    rejection_reason TEXT,
+    error_message TEXT,
+    idempotency_key VARCHAR(120) UNIQUE,
+    inputs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    result_summary_json JSONB,
+    requested_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    cancelled_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_deleg_no_self_agent CHECK (requesting_agent_key <> target_agent_key)
+);
+CREATE INDEX IF NOT EXISTS idx_deleg_uid ON agent_delegations(delegation_uid);
+CREATE INDEX IF NOT EXISTS idx_deleg_collab ON agent_delegations(collaboration_id);
+CREATE INDEX IF NOT EXISTS idx_deleg_collab_status ON agent_delegations(collaboration_id, status);
+CREATE INDEX IF NOT EXISTS idx_deleg_run ON agent_delegations(run_id);
+CREATE INDEX IF NOT EXISTS idx_deleg_run_depth ON agent_delegations(run_id, depth);
+CREATE INDEX IF NOT EXISTS idx_deleg_parent_task ON agent_delegations(parent_task_id);
+CREATE INDEX IF NOT EXISTS idx_deleg_parent_deleg ON agent_delegations(parent_delegation_id);
+CREATE INDEX IF NOT EXISTS idx_deleg_req_agent ON agent_delegations(requesting_agent_key);
+CREATE INDEX IF NOT EXISTS idx_deleg_tgt_agent ON agent_delegations(target_agent_key);
+CREATE INDEX IF NOT EXISTS idx_deleg_cap ON agent_delegations(requested_capability);
+CREATE INDEX IF NOT EXISTS idx_deleg_ctx ON agent_delegations(context_id);
+CREATE INDEX IF NOT EXISTS idx_deleg_outlet ON agent_delegations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_deleg_status ON agent_delegations(status);
+
+CREATE TABLE IF NOT EXISTS agent_collaboration_messages (
+    id SERIAL PRIMARY KEY,
+    message_uid VARCHAR(64) NOT NULL UNIQUE,
+    collaboration_id INTEGER NOT NULL REFERENCES agent_collaborations(id) ON DELETE CASCADE,
+    delegation_id INTEGER NOT NULL REFERENCES agent_delegations(id) ON DELETE CASCADE,
+    correlation_id VARCHAR(64) NOT NULL,
+    sender_agent_key VARCHAR(60) NOT NULL,
+    receiver_agent_key VARCHAR(60) NOT NULL,
+    message_type VARCHAR(40) NOT NULL,
+    schema_version VARCHAR(20) NOT NULL DEFAULT '1.0',
+    payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    idempotency_key VARCHAR(120) UNIQUE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_uid ON agent_collaboration_messages(message_uid);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_collab ON agent_collaboration_messages(collaboration_id);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_deleg ON agent_collaboration_messages(delegation_id);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_deleg_time ON agent_collaboration_messages(delegation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_corr ON agent_collaboration_messages(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_sender ON agent_collaboration_messages(sender_agent_key);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_receiver ON agent_collaboration_messages(receiver_agent_key);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_type ON agent_collaboration_messages(message_type);
+CREATE INDEX IF NOT EXISTS idx_collab_msg_outlet ON agent_collaboration_messages(outlet_id);
+
+CREATE TABLE IF NOT EXISTS agent_collaborative_findings (
+    id SERIAL PRIMARY KEY,
+    finding_uid VARCHAR(64) NOT NULL UNIQUE,
+    collaboration_id INTEGER NOT NULL REFERENCES agent_collaborations(id) ON DELETE CASCADE,
+    delegation_id INTEGER NOT NULL REFERENCES agent_delegations(id) ON DELETE CASCADE,
+    run_id INTEGER NOT NULL REFERENCES orchestration_runs(id) ON DELETE CASCADE,
+    source_task_id INTEGER REFERENCES orchestration_tasks(id) ON DELETE SET NULL,
+    originating_agent_key VARCHAR(60) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    finding_type VARCHAR(30) NOT NULL DEFAULT 'fact',
+    signal_direction VARCHAR(40) NOT NULL DEFAULT 'neutral',
+    severity VARCHAR(20) NOT NULL DEFAULT 'info',
+    summary TEXT NOT NULL,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evidence_fingerprint VARCHAR(64) NOT NULL,
+    is_duplicate_evidence BOOLEAN NOT NULL DEFAULT FALSE,
+    corroboration_independent BOOLEAN NOT NULL DEFAULT TRUE,
+    data_timestamp TIMESTAMPTZ NOT NULL,
+    confidence NUMERIC(5, 2),
+    validation_status VARCHAR(20) NOT NULL DEFAULT 'VALID',
+    validation_errors_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    structured_data_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_collab_find_uid ON agent_collaborative_findings(finding_uid);
+CREATE INDEX IF NOT EXISTS idx_collab_find_collab ON agent_collaborative_findings(collaboration_id);
+CREATE INDEX IF NOT EXISTS idx_collab_find_collab_valid ON agent_collaborative_findings(collaboration_id, validation_status);
+CREATE INDEX IF NOT EXISTS idx_collab_find_deleg ON agent_collaborative_findings(delegation_id);
+CREATE INDEX IF NOT EXISTS idx_collab_find_run ON agent_collaborative_findings(run_id);
+CREATE INDEX IF NOT EXISTS idx_collab_find_agent ON agent_collaborative_findings(originating_agent_key);
+CREATE INDEX IF NOT EXISTS idx_collab_find_type ON agent_collaborative_findings(finding_type);
+CREATE INDEX IF NOT EXISTS idx_collab_find_sig ON agent_collaborative_findings(signal_direction);
+CREATE INDEX IF NOT EXISTS idx_collab_find_fp ON agent_collaborative_findings(evidence_fingerprint);
+CREATE INDEX IF NOT EXISTS idx_collab_find_outlet ON agent_collaborative_findings(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_collab_find_valid ON agent_collaborative_findings(validation_status);
+
+-- Module 7, Phase 7.4: Adaptive Learning & Feedback (5 tables)
+CREATE TABLE IF NOT EXISTS agent_learning_feedback (
+    id SERIAL PRIMARY KEY,
+    feedback_uid VARCHAR(64) NOT NULL UNIQUE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    run_id INTEGER REFERENCES orchestration_runs(id) ON DELETE SET NULL,
+    delegation_id INTEGER REFERENCES agent_delegations(id) ON DELETE SET NULL,
+    recommendation_id INTEGER REFERENCES recommendations(id) ON DELETE SET NULL,
+    conflict_resolution_id INTEGER REFERENCES orchestration_conflict_resolutions(id) ON DELETE SET NULL,
+    feedback_type VARCHAR(20) NOT NULL,
+    feedback_source VARCHAR(30) NOT NULL DEFAULT 'human_reviewer',
+    notes TEXT NOT NULL,
+    correction_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    confidence NUMERIC(5, 2),
+    verification_status VARCHAR(20) NOT NULL DEFAULT 'UNVERIFIED',
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evidence_fingerprint VARCHAR(64) NOT NULL,
+    is_duplicate_evidence BOOLEAN NOT NULL DEFAULT FALSE,
+    submitted_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    submitted_by_email VARCHAR(255) NOT NULL,
+    verified_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    verified_at TIMESTAMPTZ,
+    idempotency_key VARCHAR(120) UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_alf_uid ON agent_learning_feedback(feedback_uid);
+CREATE INDEX IF NOT EXISTS idx_alf_agent ON agent_learning_feedback(agent_key);
+CREATE INDEX IF NOT EXISTS idx_alf_outlet ON agent_learning_feedback(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_alf_agent_outlet ON agent_learning_feedback(agent_key, outlet_id);
+CREATE INDEX IF NOT EXISTS idx_alf_run ON agent_learning_feedback(run_id);
+CREATE INDEX IF NOT EXISTS idx_alf_deleg ON agent_learning_feedback(delegation_id);
+CREATE INDEX IF NOT EXISTS idx_alf_rec ON agent_learning_feedback(recommendation_id);
+CREATE INDEX IF NOT EXISTS idx_alf_type ON agent_learning_feedback(feedback_type);
+CREATE INDEX IF NOT EXISTS idx_alf_verif ON agent_learning_feedback(verification_status);
+CREATE INDEX IF NOT EXISTS idx_alf_verif_created ON agent_learning_feedback(verification_status, created_at);
+CREATE INDEX IF NOT EXISTS idx_alf_fp ON agent_learning_feedback(evidence_fingerprint);
+CREATE INDEX IF NOT EXISTS idx_alf_sub_user ON agent_learning_feedback(submitted_by_user_id);
+
+CREATE TABLE IF NOT EXISTS agent_learning_outcomes (
+    id SERIAL PRIMARY KEY,
+    outcome_uid VARCHAR(64) NOT NULL UNIQUE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    run_id INTEGER REFERENCES orchestration_runs(id) ON DELETE SET NULL,
+    delegation_id INTEGER REFERENCES agent_delegations(id) ON DELETE SET NULL,
+    recommendation_id INTEGER REFERENCES recommendations(id) ON DELETE SET NULL,
+    linked_outcome_table VARCHAR(60),
+    linked_outcome_id INTEGER,
+    expected_summary TEXT NOT NULL,
+    expected_metric_value NUMERIC(14, 4),
+    observed_summary TEXT,
+    observed_metric_value NUMERIC(14, 4),
+    outcome_alignment VARCHAR(30) NOT NULL DEFAULT 'pending',
+    verification_status VARCHAR(30) NOT NULL DEFAULT 'PENDING_OBSERVATION',
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evidence_fingerprint VARCHAR(64) NOT NULL,
+    is_duplicate_evidence BOOLEAN NOT NULL DEFAULT FALSE,
+    recorded_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    verified_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    observed_at TIMESTAMPTZ,
+    verified_at TIMESTAMPTZ,
+    idempotency_key VARCHAR(120) UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_alo_uid ON agent_learning_outcomes(outcome_uid);
+CREATE INDEX IF NOT EXISTS idx_alo_agent ON agent_learning_outcomes(agent_key);
+CREATE INDEX IF NOT EXISTS idx_alo_outlet ON agent_learning_outcomes(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_alo_agent_outlet ON agent_learning_outcomes(agent_key, outlet_id);
+CREATE INDEX IF NOT EXISTS idx_alo_run ON agent_learning_outcomes(run_id);
+CREATE INDEX IF NOT EXISTS idx_alo_align ON agent_learning_outcomes(outcome_alignment);
+CREATE INDEX IF NOT EXISTS idx_alo_verif_status ON agent_learning_outcomes(verification_status);
+CREATE INDEX IF NOT EXISTS idx_alo_fp ON agent_learning_outcomes(evidence_fingerprint);
+
+CREATE TABLE IF NOT EXISTS agent_learning_evaluations (
+    id SERIAL PRIMARY KEY,
+    evaluation_uid VARCHAR(64) NOT NULL UNIQUE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    window_days INTEGER NOT NULL DEFAULT 30,
+    sample_size_total INTEGER NOT NULL DEFAULT 0,
+    verified_feedback_count INTEGER NOT NULL DEFAULT 0,
+    verified_outcome_count INTEGER NOT NULL DEFAULT 0,
+    unverified_or_missing_count INTEGER NOT NULL DEFAULT 0,
+    duplicate_evidence_count INTEGER NOT NULL DEFAULT 0,
+    evidence_quality_status VARCHAR(30) NOT NULL DEFAULT 'EVALUATION_ONLY',
+    confidence_score NUMERIC(5, 2),
+    performance_score NUMERIC(5, 2),
+    baseline_score NUMERIC(5, 2),
+    degradation_detected BOOLEAN NOT NULL DEFAULT FALSE,
+    dominant_user_ratio NUMERIC(5, 2),
+    metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    explanation TEXT NOT NULL,
+    evaluated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ale_uid ON agent_learning_evaluations(evaluation_uid);
+CREATE INDEX IF NOT EXISTS idx_ale_agent ON agent_learning_evaluations(agent_key);
+CREATE INDEX IF NOT EXISTS idx_ale_agent_time ON agent_learning_evaluations(agent_key, created_at);
+CREATE INDEX IF NOT EXISTS idx_ale_outlet ON agent_learning_evaluations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_ale_quality ON agent_learning_evaluations(evidence_quality_status);
+
+CREATE TABLE IF NOT EXISTS agent_learning_profiles (
+    id SERIAL PRIMARY KEY,
+    profile_uid VARCHAR(64) NOT NULL UNIQUE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    outlet_scope_key VARCHAR(40) NOT NULL DEFAULT 'global',
+    version INTEGER NOT NULL DEFAULT 1,
+    status VARCHAR(20) NOT NULL DEFAULT 'PROPOSED',
+    parameters_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evaluation_id INTEGER REFERENCES agent_learning_evaluations(id) ON DELETE SET NULL,
+    previous_active_profile_id INTEGER REFERENCES agent_learning_profiles(id) ON DELETE SET NULL,
+    proposed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    proposed_by_email VARCHAR(255) NOT NULL,
+    approved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_by_email VARCHAR(255),
+    rejected_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decision_reason TEXT,
+    approved_at TIMESTAMPTZ,
+    rejected_at TIMESTAMPTZ,
+    rolled_back_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_alp_agent_scope_ver UNIQUE (agent_key, outlet_scope_key, version)
+);
+CREATE INDEX IF NOT EXISTS idx_alp_uid ON agent_learning_profiles(profile_uid);
+CREATE INDEX IF NOT EXISTS idx_alp_agent ON agent_learning_profiles(agent_key);
+CREATE INDEX IF NOT EXISTS idx_alp_agent_status ON agent_learning_profiles(agent_key, status);
+CREATE INDEX IF NOT EXISTS idx_alp_outlet ON agent_learning_profiles(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_alp_status ON agent_learning_profiles(status);
+
+CREATE TABLE IF NOT EXISTS agent_learning_audit_events (
+    id SERIAL PRIMARY KEY,
+    event_uid VARCHAR(64) NOT NULL UNIQUE,
+    agent_key VARCHAR(60) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    entity_type VARCHAR(40) NOT NULL,
+    entity_uid VARCHAR(64) NOT NULL,
+    event_type VARCHAR(60) NOT NULL,
+    from_state VARCHAR(30),
+    to_state VARCHAR(30),
+    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_email VARCHAR(255) NOT NULL,
+    reason TEXT,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_alae_uid ON agent_learning_audit_events(event_uid);
+CREATE INDEX IF NOT EXISTS idx_alae_agent ON agent_learning_audit_events(agent_key);
+CREATE INDEX IF NOT EXISTS idx_alae_agent_time ON agent_learning_audit_events(agent_key, created_at);
+CREATE INDEX IF NOT EXISTS idx_alae_outlet ON agent_learning_audit_events(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_alae_entity ON agent_learning_audit_events(entity_uid);
+CREATE INDEX IF NOT EXISTS idx_alae_type ON agent_learning_audit_events(event_type);
+
+-- ---------------------------------------------------------------------
+-- MODULE 7, PHASE 7.5: RISK-AWARE AUTONOMOUS EXECUTION (112 -> 116 tables)
+-- Reuses existing autonomy_policies & autonomy_emergency_switches (P4.8.6)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS risk_assessments (
+    id SERIAL PRIMARY KEY,
+    assessment_uid VARCHAR(64) NOT NULL UNIQUE,
+    action_record_id INTEGER REFERENCES action_records(id) ON DELETE SET NULL,
+    action_type VARCHAR(60) NOT NULL,
+    agent_key VARCHAR(60),
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    policy_id INTEGER REFERENCES autonomy_policies(id) ON DELETE SET NULL,
+    policy_version INTEGER,
+    risk_score NUMERIC(5, 2) NOT NULL,
+    risk_level VARCHAR(20) NOT NULL,
+    estimated_cost NUMERIC(14, 2),
+    evidence_confidence NUMERIC(5, 2),
+    evidence_freshness_hours NUMERIC(10, 2),
+    has_conflict BOOLEAN NOT NULL DEFAULT FALSE,
+    missing_metrics_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    learning_status VARCHAR(30),
+    factor_scores_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    reasons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    is_reassessment BOOLEAN NOT NULL DEFAULT FALSE,
+    assessed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ra_uid ON risk_assessments(assessment_uid);
+CREATE INDEX IF NOT EXISTS idx_ra_action_rec ON risk_assessments(action_record_id);
+CREATE INDEX IF NOT EXISTS idx_ra_action_type ON risk_assessments(action_type);
+CREATE INDEX IF NOT EXISTS idx_ra_agent ON risk_assessments(agent_key);
+CREATE INDEX IF NOT EXISTS idx_ra_outlet ON risk_assessments(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_ra_level ON risk_assessments(risk_level);
+CREATE INDEX IF NOT EXISTS idx_ra_action_time ON risk_assessments(action_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_ra_level_outlet ON risk_assessments(risk_level, outlet_id);
+
+CREATE TABLE IF NOT EXISTS execution_decisions (
+    id SERIAL PRIMARY KEY,
+    decision_uid VARCHAR(64) NOT NULL UNIQUE,
+    risk_assessment_id INTEGER NOT NULL REFERENCES risk_assessments(id) ON DELETE CASCADE,
+    action_record_id INTEGER REFERENCES action_records(id) ON DELETE SET NULL,
+    action_type VARCHAR(60) NOT NULL,
+    agent_key VARCHAR(60),
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    policy_id INTEGER REFERENCES autonomy_policies(id) ON DELETE SET NULL,
+    policy_version INTEGER,
+    decision VARCHAR(30) NOT NULL,
+    decision_reasons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    blocking_gates_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    checks_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    execution_status VARCHAR(30) NOT NULL DEFAULT 'PREVIEW',
+    executed_action_id INTEGER REFERENCES action_records(id) ON DELETE SET NULL,
+    executed_at TIMESTAMPTZ,
+    idempotency_key VARCHAR(120) UNIQUE,
+    requested_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ed_uid ON execution_decisions(decision_uid);
+CREATE INDEX IF NOT EXISTS idx_ed_ra ON execution_decisions(risk_assessment_id);
+CREATE INDEX IF NOT EXISTS idx_ed_action_rec ON execution_decisions(action_record_id);
+CREATE INDEX IF NOT EXISTS idx_ed_action_type ON execution_decisions(action_type);
+CREATE INDEX IF NOT EXISTS idx_ed_agent ON execution_decisions(agent_key);
+CREATE INDEX IF NOT EXISTS idx_ed_outlet ON execution_decisions(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_ed_decision ON execution_decisions(decision);
+CREATE INDEX IF NOT EXISTS idx_ed_exec_status ON execution_decisions(execution_status);
+CREATE INDEX IF NOT EXISTS idx_ed_decision_outlet ON execution_decisions(decision, outlet_id);
+CREATE INDEX IF NOT EXISTS idx_ed_status_time ON execution_decisions(execution_status, created_at);
+
+CREATE TABLE IF NOT EXISTS autonomy_policy_versions (
+    id SERIAL PRIMARY KEY,
+    version_uid VARCHAR(64) NOT NULL UNIQUE,
+    policy_id INTEGER NOT NULL REFERENCES autonomy_policies(id) ON DELETE CASCADE,
+    version_number INTEGER NOT NULL,
+    snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    change_reason TEXT NOT NULL,
+    changed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    changed_by_email VARCHAR(255) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_apv_policy_version UNIQUE (policy_id, version_number)
+);
+CREATE INDEX IF NOT EXISTS idx_apv_uid ON autonomy_policy_versions(version_uid);
+CREATE INDEX IF NOT EXISTS idx_apv_policy ON autonomy_policy_versions(policy_id);
+
+CREATE TABLE IF NOT EXISTS execution_risk_audit_events (
+    id SERIAL PRIMARY KEY,
+    event_uid VARCHAR(64) NOT NULL UNIQUE,
+    event_type VARCHAR(60) NOT NULL,
+    entity_type VARCHAR(40) NOT NULL,
+    entity_uid VARCHAR(64) NOT NULL,
+    action_type VARCHAR(60),
+    agent_key VARCHAR(60),
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    from_state VARCHAR(30),
+    to_state VARCHAR(30),
+    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_email VARCHAR(255) NOT NULL,
+    reason TEXT,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_erae_uid ON execution_risk_audit_events(event_uid);
+CREATE INDEX IF NOT EXISTS idx_erae_type ON execution_risk_audit_events(event_type);
+CREATE INDEX IF NOT EXISTS idx_erae_entity ON execution_risk_audit_events(entity_uid);
+CREATE INDEX IF NOT EXISTS idx_erae_type_time ON execution_risk_audit_events(event_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_erae_outlet ON execution_risk_audit_events(outlet_id);
+
+-- ---------------------------------------------------------------------
+-- MODULE 7, PHASE 7.6: AGENT PERFORMANCE EVALUATION & GOVERNANCE (116 -> 121 tables)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agent_evaluation_runs (
+    id SERIAL PRIMARY KEY,
+    eval_run_uid VARCHAR(64) NOT NULL UNIQUE,
+    scope_type VARCHAR(30) NOT NULL,
+    agent_key VARCHAR(60) REFERENCES agent_registry(key) ON DELETE SET NULL,
+    orchestration_run_id INTEGER REFERENCES orchestration_runs(id) ON DELETE SET NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    window_days INTEGER NOT NULL DEFAULT 30,
+    policy_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+    degradation_count INTEGER NOT NULL DEFAULT 0,
+    baseline_eval_run_id INTEGER REFERENCES agent_evaluation_runs(id) ON DELETE SET NULL,
+    summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    idempotency_key VARCHAR(120) UNIQUE,
+    triggered_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_aer_uid ON agent_evaluation_runs(eval_run_uid);
+CREATE INDEX IF NOT EXISTS idx_aer_scope ON agent_evaluation_runs(scope_type);
+CREATE INDEX IF NOT EXISTS idx_aer_agent ON agent_evaluation_runs(agent_key);
+CREATE INDEX IF NOT EXISTS idx_aer_status ON agent_evaluation_runs(status);
+CREATE INDEX IF NOT EXISTS idx_aer_scope_time ON agent_evaluation_runs(scope_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_aer_outlet ON agent_evaluation_runs(outlet_id);
+
+CREATE TABLE IF NOT EXISTS agent_evaluation_results (
+    id SERIAL PRIMARY KEY,
+    result_uid VARCHAR(64) NOT NULL UNIQUE,
+    eval_run_id INTEGER NOT NULL REFERENCES agent_evaluation_runs(id) ON DELETE CASCADE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    sample_count_tasks INTEGER NOT NULL DEFAULT 0,
+    sample_count_recommendations INTEGER NOT NULL DEFAULT 0,
+    sample_count_delegations INTEGER NOT NULL DEFAULT 0,
+    sample_count_decisions INTEGER NOT NULL DEFAULT 0,
+    evidence_status VARCHAR(30) NOT NULL DEFAULT 'INSUFFICIENT_DATA',
+    confidence_level VARCHAR(20) NOT NULL DEFAULT 'NONE',
+    overall_score NUMERIC(5, 2),
+    baseline_score NUMERIC(5, 2),
+    degradation_detected BOOLEAN NOT NULL DEFAULT FALSE,
+    operational_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    decision_quality_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    collaboration_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    governance_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    learning_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    findings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    warnings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    recommendations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_aeres_run_agent UNIQUE (eval_run_id, agent_key)
+);
+CREATE INDEX IF NOT EXISTS idx_aeres_uid ON agent_evaluation_results(result_uid);
+CREATE INDEX IF NOT EXISTS idx_aeres_run ON agent_evaluation_results(eval_run_id);
+CREATE INDEX IF NOT EXISTS idx_aeres_agent ON agent_evaluation_results(agent_key);
+CREATE INDEX IF NOT EXISTS idx_aeres_outlet ON agent_evaluation_results(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_aeres_ev_status ON agent_evaluation_results(evidence_status);
+CREATE INDEX IF NOT EXISTS idx_aeres_agent_time ON agent_evaluation_results(agent_key, created_at);
+
+CREATE TABLE IF NOT EXISTS agent_governance_states (
+    id SERIAL PRIMARY KEY,
+    agent_key VARCHAR(60) NOT NULL UNIQUE REFERENCES agent_registry(key) ON DELETE CASCADE,
+    lifecycle_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    restrictions_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    reason TEXT,
+    policy_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    version INTEGER NOT NULL DEFAULT 1,
+    updated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by_email VARCHAR(255),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ags_agent ON agent_governance_states(agent_key);
+CREATE INDEX IF NOT EXISTS idx_ags_status ON agent_governance_states(lifecycle_status);
+
+CREATE TABLE IF NOT EXISTS agent_governance_requests (
+    id SERIAL PRIMARY KEY,
+    request_uid VARCHAR(64) NOT NULL UNIQUE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    current_status VARCHAR(20) NOT NULL,
+    requested_status VARCHAR(20) NOT NULL,
+    restrictions_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    reason TEXT NOT NULL,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status VARCHAR(25) NOT NULL DEFAULT 'PENDING_APPROVAL',
+    requested_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    requested_by_email VARCHAR(255) NOT NULL,
+    decided_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decided_by_email VARCHAR(255),
+    decision_reason TEXT,
+    decided_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_agr_uid ON agent_governance_requests(request_uid);
+CREATE INDEX IF NOT EXISTS idx_agr_agent ON agent_governance_requests(agent_key);
+CREATE INDEX IF NOT EXISTS idx_agr_status ON agent_governance_requests(status);
+CREATE INDEX IF NOT EXISTS idx_agr_agent_status ON agent_governance_requests(agent_key, status);
+CREATE INDEX IF NOT EXISTS idx_agr_outlet ON agent_governance_requests(outlet_id);
+
+CREATE TABLE IF NOT EXISTS agent_governance_audit_events (
+    id SERIAL PRIMARY KEY,
+    event_uid VARCHAR(64) NOT NULL UNIQUE,
+    agent_key VARCHAR(60) NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    event_type VARCHAR(60) NOT NULL,
+    from_state VARCHAR(30),
+    to_state VARCHAR(30),
+    policy_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_email VARCHAR(255) NOT NULL,
+    reason TEXT,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_agae_uid ON agent_governance_audit_events(event_uid);
+CREATE INDEX IF NOT EXISTS idx_agae_agent ON agent_governance_audit_events(agent_key);
+CREATE INDEX IF NOT EXISTS idx_agae_type ON agent_governance_audit_events(event_type);
+CREATE INDEX IF NOT EXISTS idx_agae_agent_time ON agent_governance_audit_events(agent_key, created_at);
+CREATE INDEX IF NOT EXISTS idx_agae_outlet ON agent_governance_audit_events(outlet_id);
