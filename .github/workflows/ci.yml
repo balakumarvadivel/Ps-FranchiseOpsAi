@@ -146,12 +146,16 @@ jobs:
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "113"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 4.8 idempotency & rollback drill (121 -> 121 -> 111 -> 121)
+          # Phase 4.8 idempotency & rollback drill (reverse FK order: drop Phase 7.5 dependents first; 121 -> 117 -> 107 -> 117 -> 121)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS execution_risk_audit_events, autonomy_policy_versions, execution_decisions, risk_assessments;"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "117"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS llm_call_ledger, autonomy_emergency_switches, autonomy_policies, recommendation_outcomes, decision_reports, investigation_conflicts, investigation_evidence, agent_findings, investigation_tasks, agent_investigations;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "111"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "107"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "117"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_5_risk_autonomy.sql
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
           # Phase 4.9 idempotency & rollback drill (121 -> 121 -> 117 -> 121)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
@@ -178,13 +182,17 @@ jobs:
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_5_prescriptive_intelligence.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_6_outcome_intelligence.sql
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 7.3 idempotency & rollback drill (121 -> 121 -> 115 -> 121)
+          # Phase 7.3 idempotency & rollback drill (reverse FK order: drop Phase 7.4 dependents first; 121 -> 116 -> 110 -> 116 -> 121)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_3_agent_collaboration.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_3_agent_collaboration.sql
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS agent_learning_audit_events, agent_learning_profiles, agent_learning_evaluations, agent_learning_outcomes, agent_learning_feedback;"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "116"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS agent_collaborative_findings, agent_collaboration_messages, agent_delegations, agent_shared_contexts, agent_delegation_policies, agent_collaborations;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "115"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "110"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_3_agent_collaboration.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "116"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_4_adaptive_learning.sql
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
           # Phase 7.4 idempotency & rollback drill (121 -> 121 -> 116 -> 121)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_4_adaptive_learning.sql
@@ -342,6 +350,8 @@ jobs:
           VITE_API_BASE_URL: http://127.0.0.1:8012/api/v1
           E2E_BACKEND_URL: http://127.0.0.1:8012
           E2E_FRONTEND_URL: http://127.0.0.1:5175
+          E2E_API_BASE: http://127.0.0.1:8012/api/v1
+          E2E_WEB_BASE: http://127.0.0.1:5175
         run: |
           set -euo pipefail
           (cd frontend && npx vite --host 127.0.0.1 --port 5175 --strictPort) &
