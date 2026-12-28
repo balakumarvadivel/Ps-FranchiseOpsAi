@@ -64,3 +64,21 @@ from app.models.governance_eval import (  # noqa: F401
     AgentEvaluationRun, AgentEvaluationResult, AgentGovernanceState,
     AgentGovernanceRequest, AgentGovernanceAuditEvent,
 )
+from app.models.benchmarking import (  # noqa: F401
+    BenchmarkProfile, BenchmarkRun, BenchmarkOutletScore, BenchmarkFinding,
+)
+from app.models.optimization import BusinessOptimizationRun  # noqa: F401
+from app.models.strategic_planning import (  # noqa: F401
+    StrategicPlanningRun, StrategicAgentContribution,
+    StrategicPlanningConflict, StrategicPlan,
+)
+from app.models.revenue_intelligence import (  # noqa: F401
+    RevenueAnalysisRun, RevenueOpportunity, RevenueScenarioEvaluation,
+)
+from app.models.decision_intelligence import (  # noqa: F401
+    DecisionExplanation, DecisionExplanationVersion, DecisionExplanationOutcome,
+)
+from app.models.enterprise_governance import (  # noqa: F401
+    EnterpriseGovernancePolicy, EnterprisePolicyVersion,
+    EnterpriseGovernanceRun, EnterpriseGovernanceIssue,
+)

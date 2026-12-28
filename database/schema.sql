@@ -2856,3 +2856,548 @@ CREATE INDEX IF NOT EXISTS idx_agae_agent ON agent_governance_audit_events(agent
 CREATE INDEX IF NOT EXISTS idx_agae_type ON agent_governance_audit_events(event_type);
 CREATE INDEX IF NOT EXISTS idx_agae_agent_time ON agent_governance_audit_events(agent_key, created_at);
 CREATE INDEX IF NOT EXISTS idx_agae_outlet ON agent_governance_audit_events(outlet_id);
+
+-- Module 8.1: Cross-Outlet Intelligence & Benchmarking Foundation (121 -> 125)
+CREATE TABLE IF NOT EXISTS benchmark_profiles (
+    id SERIAL PRIMARY KEY,
+    profile_key VARCHAR(80) NOT NULL UNIQUE,
+    name VARCHAR(160) NOT NULL,
+    description TEXT,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    domain_weights_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    metric_weights_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    outlier_iqr_multiplier NUMERIC(5, 2) NOT NULL DEFAULT 1.5,
+    min_comparable_outlets INTEGER NOT NULL DEFAULT 2,
+    min_completeness_pct NUMERIC(5, 2) NOT NULL DEFAULT 35.0,
+    include_inactive BOOLEAN NOT NULL DEFAULT FALSE,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bm_prof_key ON benchmark_profiles(profile_key);
+
+CREATE TABLE IF NOT EXISTS benchmark_runs (
+    id SERIAL PRIMARY KEY,
+    run_uid VARCHAR(64) NOT NULL UNIQUE,
+    profile_id INTEGER REFERENCES benchmark_profiles(id) ON DELETE SET NULL,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    title VARCHAR(200) NOT NULL,
+    period_start DATE NOT NULL,
+    period_end DATE NOT NULL,
+    comparison_days INTEGER NOT NULL,
+    scope_type VARCHAR(30) NOT NULL,
+    region VARCHAR(50),
+    outlet_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+    outlet_count INTEGER NOT NULL DEFAULT 0,
+    ranked_count INTEGER NOT NULL DEFAULT 0,
+    excluded_count INTEGER NOT NULL DEFAULT 0,
+    data_completeness_avg NUMERIC(5, 2),
+    weights_snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    limitations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    orchestration_run_id INTEGER REFERENCES orchestration_runs(id) ON DELETE SET NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bm_run_uid ON benchmark_runs(run_uid);
+CREATE INDEX IF NOT EXISTS idx_bm_run_scope_time ON benchmark_runs(scope_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_bm_run_region ON benchmark_runs(region);
+CREATE INDEX IF NOT EXISTS idx_bm_run_status ON benchmark_runs(status);
+CREATE INDEX IF NOT EXISTS idx_bm_run_created ON benchmark_runs(created_at);
+
+CREATE TABLE IF NOT EXISTS benchmark_outlet_scores (
+    id SERIAL PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES benchmark_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+    outlet_name VARCHAR(150) NOT NULL,
+    outlet_code VARCHAR(20) NOT NULL,
+    region VARCHAR(50) NOT NULL,
+    rank INTEGER,
+    tier VARCHAR(30) NOT NULL,
+    composite_score NUMERIC(5, 2),
+    financial_score NUMERIC(5, 2),
+    operational_score NUMERIC(5, 2),
+    marketing_score NUMERIC(5, 2),
+    data_completeness NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    confidence_level VARCHAR(20) NOT NULL DEFAULT 'INSUFFICIENT',
+    comparability_group VARCHAR(80) NOT NULL DEFAULT 'standard',
+    is_comparable BOOLEAN NOT NULL DEFAULT TRUE,
+    exclusion_reason TEXT,
+    metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    normalized_scores_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    missing_metrics_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    outlier_flags_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_bm_score_run_outlet UNIQUE (run_id, outlet_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bm_score_run ON benchmark_outlet_scores(run_id);
+CREATE INDEX IF NOT EXISTS idx_bm_score_run_rank ON benchmark_outlet_scores(run_id, rank);
+CREATE INDEX IF NOT EXISTS idx_bm_score_outlet ON benchmark_outlet_scores(outlet_id);
+
+CREATE TABLE IF NOT EXISTS benchmark_findings (
+    id SERIAL PRIMARY KEY,
+    finding_uid VARCHAR(64) NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL REFERENCES benchmark_runs(id) ON DELETE CASCADE,
+    finding_type VARCHAR(30) NOT NULL,
+    domain VARCHAR(30) NOT NULL,
+    severity VARCHAR(20) NOT NULL DEFAULT 'medium',
+    source_outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    target_outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    metric_key VARCHAR(60),
+    delta_value NUMERIC(14, 4),
+    observation_kind VARCHAR(20) NOT NULL DEFAULT 'inferred',
+    title VARCHAR(240) NOT NULL,
+    explanation TEXT NOT NULL,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    recommendation_id INTEGER REFERENCES recommendations(id) ON DELETE SET NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'OPEN',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bm_find_uid ON benchmark_findings(finding_uid);
+CREATE INDEX IF NOT EXISTS idx_bm_find_run ON benchmark_findings(run_id);
+CREATE INDEX IF NOT EXISTS idx_bm_find_run_type ON benchmark_findings(run_id, finding_type);
+CREATE INDEX IF NOT EXISTS idx_bm_find_domain ON benchmark_findings(domain);
+CREATE INDEX IF NOT EXISTS idx_bm_find_severity ON benchmark_findings(severity);
+CREATE INDEX IF NOT EXISTS idx_bm_find_status ON benchmark_findings(status);
+
+-- Module 8.2: Predictive Business Optimization (125 -> 126)
+CREATE TABLE IF NOT EXISTS business_optimization_runs (
+    id SERIAL PRIMARY KEY,
+    run_uid VARCHAR(64) NOT NULL UNIQUE,
+    title VARCHAR(200) NOT NULL,
+    scope_type VARCHAR(30) NOT NULL,
+    region VARCHAR(50),
+    outlet_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    horizon_days INTEGER NOT NULL DEFAULT 14,
+    lookback_days INTEGER NOT NULL DEFAULT 30,
+    as_of_date DATE NOT NULL,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+    outlet_count INTEGER NOT NULL DEFAULT 0,
+    high_risk_count INTEGER NOT NULL DEFAULT 0,
+    opportunity_count INTEGER NOT NULL DEFAULT 0,
+    data_completeness_avg NUMERIC(5, 2),
+    summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    outlet_assessments_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    opportunities_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    limitations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    benchmark_run_id INTEGER REFERENCES benchmark_runs(id) ON DELETE SET NULL,
+    orchestration_run_id INTEGER REFERENCES orchestration_runs(id) ON DELETE SET NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bopt_run_uid ON business_optimization_runs(run_uid);
+CREATE INDEX IF NOT EXISTS idx_bopt_run_scope_time ON business_optimization_runs(scope_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_bopt_run_region ON business_optimization_runs(region);
+CREATE INDEX IF NOT EXISTS idx_bopt_run_status ON business_optimization_runs(status);
+CREATE INDEX IF NOT EXISTS idx_bopt_run_created ON business_optimization_runs(created_at);
+
+-- Module 8.3: Multi-Agent Strategic Planning (126 -> 130)
+CREATE TABLE IF NOT EXISTS strategic_planning_runs (
+    id SERIAL PRIMARY KEY,
+    run_uid VARCHAR(64) NOT NULL UNIQUE,
+    idempotency_key VARCHAR(120) UNIQUE,
+    title VARCHAR(200) NOT NULL,
+    objective_type VARCHAR(50) NOT NULL,
+    objective_text TEXT NOT NULL,
+    scope_type VARCHAR(30) NOT NULL,
+    region VARCHAR(50),
+    outlet_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    horizon_days INTEGER NOT NULL DEFAULT 30,
+    lookback_days INTEGER NOT NULL DEFAULT 30,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    weights_version VARCHAR(20) NOT NULL DEFAULT 'weights_v1.0',
+    weights_snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status VARCHAR(30) NOT NULL DEFAULT 'CREATED',
+    participating_agents_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    agent_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    missing_inputs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    limitations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    orchestration_run_id INTEGER REFERENCES orchestration_runs(id) ON DELETE SET NULL,
+    optimization_run_id INTEGER REFERENCES business_optimization_runs(id) ON DELETE SET NULL,
+    benchmark_run_id INTEGER REFERENCES benchmark_runs(id) ON DELETE SET NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sp_run_uid ON strategic_planning_runs(run_uid);
+CREATE INDEX IF NOT EXISTS idx_sp_run_idem ON strategic_planning_runs(idempotency_key);
+CREATE INDEX IF NOT EXISTS idx_sp_run_obj_type ON strategic_planning_runs(objective_type);
+CREATE INDEX IF NOT EXISTS idx_sp_run_scope_time ON strategic_planning_runs(scope_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_sp_run_region ON strategic_planning_runs(region);
+CREATE INDEX IF NOT EXISTS idx_sp_run_status ON strategic_planning_runs(status);
+CREATE INDEX IF NOT EXISTS idx_sp_run_created ON strategic_planning_runs(created_at);
+
+CREATE TABLE IF NOT EXISTS strategic_agent_contributions (
+    id SERIAL PRIMARY KEY,
+    contribution_uid VARCHAR(64) NOT NULL UNIQUE,
+    planning_run_id INTEGER NOT NULL REFERENCES strategic_planning_runs(id) ON DELETE CASCADE,
+    agent_key VARCHAR(60) NOT NULL REFERENCES agent_registry(key) ON DELETE RESTRICT,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    orchestration_result_uid VARCHAR(64),
+    domain VARCHAR(40) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE',
+    signal_direction VARCHAR(40) NOT NULL DEFAULT 'neutral',
+    confidence NUMERIC(5, 2),
+    summary TEXT NOT NULL,
+    recommendations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    assumptions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    missing_data_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    data_timestamp TIMESTAMPTZ,
+    duration_ms NUMERIC(12, 2),
+    error_message TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sp_contrib_uid ON strategic_agent_contributions(contribution_uid);
+CREATE INDEX IF NOT EXISTS idx_sp_contrib_run ON strategic_agent_contributions(planning_run_id);
+CREATE INDEX IF NOT EXISTS idx_sp_contrib_agent ON strategic_agent_contributions(agent_key);
+CREATE INDEX IF NOT EXISTS idx_sp_contrib_outlet ON strategic_agent_contributions(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_sp_contrib_run_agent ON strategic_agent_contributions(planning_run_id, agent_key);
+CREATE INDEX IF NOT EXISTS idx_sp_contrib_status ON strategic_agent_contributions(status);
+
+CREATE TABLE IF NOT EXISTS strategic_planning_conflicts (
+    id SERIAL PRIMARY KEY,
+    conflict_uid VARCHAR(64) NOT NULL UNIQUE,
+    planning_run_id INTEGER NOT NULL REFERENCES strategic_planning_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    conflict_category VARCHAR(40) NOT NULL,
+    severity VARCHAR(20) NOT NULL DEFAULT 'high',
+    status VARCHAR(30) NOT NULL DEFAULT 'DETECTED',
+    involved_agents_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    conflicting_recommendations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    title VARCHAR(240) NOT NULL,
+    description TEXT NOT NULL,
+    resolution_method VARCHAR(40),
+    final_resolution TEXT,
+    requires_human_intervention BOOLEAN NOT NULL DEFAULT TRUE,
+    resolved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+    orchestration_conflict_id INTEGER REFERENCES orchestration_conflicts(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sp_conflict_uid ON strategic_planning_conflicts(conflict_uid);
+CREATE INDEX IF NOT EXISTS idx_sp_conflict_run ON strategic_planning_conflicts(planning_run_id);
+CREATE INDEX IF NOT EXISTS idx_sp_conflict_run_status ON strategic_planning_conflicts(planning_run_id, status);
+CREATE INDEX IF NOT EXISTS idx_sp_conflict_cat ON strategic_planning_conflicts(conflict_category);
+CREATE INDEX IF NOT EXISTS idx_sp_conflict_outlet ON strategic_planning_conflicts(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_sp_conflict_status ON strategic_planning_conflicts(status);
+
+CREATE TABLE IF NOT EXISTS strategic_plans (
+    id SERIAL PRIMARY KEY,
+    plan_uid VARCHAR(64) NOT NULL UNIQUE,
+    planning_run_id INTEGER NOT NULL REFERENCES strategic_planning_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    strategy_key VARCHAR(60) NOT NULL,
+    title VARCHAR(240) NOT NULL,
+    objective_type VARCHAR(50) NOT NULL,
+    summary TEXT NOT NULL,
+    is_candidate BOOLEAN NOT NULL DEFAULT TRUE,
+    is_selected BOOLEAN NOT NULL DEFAULT FALSE,
+    rank INTEGER,
+    status VARCHAR(30) NOT NULL DEFAULT 'DRAFT',
+    initiatives_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    expected_outcome_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_refs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    assumptions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    uncertainty_note TEXT NOT NULL,
+    resource_requirements_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    financial_implications_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    constraints_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    hard_constraints_passed BOOLEAN NOT NULL DEFAULT TRUE,
+    constraint_violations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    unknown_constraints_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evaluation_scores_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    weighted_score NUMERIC(6, 2),
+    confidence_level VARCHAR(20) NOT NULL DEFAULT 'LOW',
+    execution_complexity VARCHAR(20) NOT NULL DEFAULT 'MEDIUM',
+    operational_risk_level VARCHAR(20) NOT NULL DEFAULT 'MEDIUM',
+    horizon_days INTEGER NOT NULL DEFAULT 30,
+    dependencies_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    conflict_uids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    scenario_simulation_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    approval_request_id INTEGER REFERENCES approval_requests(id) ON DELETE SET NULL,
+    submitted_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decided_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decision_reason TEXT,
+    submitted_at TIMESTAMPTZ,
+    decided_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    outcome_evaluation_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_sp_plan_run_key_outlet UNIQUE (planning_run_id, strategy_key, outlet_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_uid ON strategic_plans(plan_uid);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_run ON strategic_plans(planning_run_id);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_run_rank ON strategic_plans(planning_run_id, rank);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_outlet ON strategic_plans(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_status ON strategic_plans(status);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_selected ON strategic_plans(is_selected);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_approval ON strategic_plans(approval_request_id);
+CREATE INDEX IF NOT EXISTS idx_sp_plan_created ON strategic_plans(created_at);
+
+-- Module 8.4: Revenue & Profitability Optimization (130 -> 133)
+CREATE TABLE IF NOT EXISTS revenue_analysis_runs (
+    id SERIAL PRIMARY KEY,
+    run_uid VARCHAR(64) NOT NULL UNIQUE,
+    idempotency_key VARCHAR(120) UNIQUE,
+    title VARCHAR(200) NOT NULL,
+    scope_type VARCHAR(30) NOT NULL,
+    region VARCHAR(50),
+    outlet_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    period_start DATE NOT NULL,
+    period_end DATE NOT NULL,
+    comparison_days INTEGER NOT NULL,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+    data_availability_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    outlet_metrics_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    product_mix_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    trends_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    profitability_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    limitations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    benchmark_run_id INTEGER REFERENCES benchmark_runs(id) ON DELETE SET NULL,
+    optimization_run_id INTEGER REFERENCES business_optimization_runs(id) ON DELETE SET NULL,
+    strategic_planning_run_id INTEGER REFERENCES strategic_planning_runs(id) ON DELETE SET NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rev_run_uid ON revenue_analysis_runs(run_uid);
+CREATE INDEX IF NOT EXISTS idx_rev_run_idem ON revenue_analysis_runs(idempotency_key);
+CREATE INDEX IF NOT EXISTS idx_rev_run_scope_time ON revenue_analysis_runs(scope_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_rev_run_region ON revenue_analysis_runs(region);
+CREATE INDEX IF NOT EXISTS idx_rev_run_created ON revenue_analysis_runs(created_at);
+
+CREATE TABLE IF NOT EXISTS revenue_opportunities (
+    id SERIAL PRIMARY KEY,
+    opportunity_uid VARCHAR(64) NOT NULL UNIQUE,
+    dedup_key VARCHAR(160) UNIQUE,
+    analysis_run_id INTEGER NOT NULL REFERENCES revenue_analysis_runs(id) ON DELETE CASCADE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    category VARCHAR(40) NOT NULL,
+    priority VARCHAR(20) NOT NULL DEFAULT 'medium',
+    priority_score NUMERIC(6, 2) NOT NULL DEFAULT 50.0,
+    title VARCHAR(240) NOT NULL,
+    evidence_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    supporting_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    expected_impact_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    assumptions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    uncertainty_note TEXT NOT NULL,
+    confidence_level VARCHAR(20) NOT NULL DEFAULT 'LOW',
+    resource_requirements_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    execution_complexity VARCHAR(20) NOT NULL DEFAULT 'MEDIUM',
+    risk_level VARCHAR(20) NOT NULL DEFAULT 'MEDIUM',
+    horizon_days INTEGER NOT NULL DEFAULT 30,
+    expires_at TIMESTAMPTZ,
+    approval_required BOOLEAN NOT NULL DEFAULT TRUE,
+    status VARCHAR(30) NOT NULL DEFAULT 'OPEN',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rev_opp_uid ON revenue_opportunities(opportunity_uid);
+CREATE INDEX IF NOT EXISTS idx_rev_opp_run ON revenue_opportunities(analysis_run_id);
+CREATE INDEX IF NOT EXISTS idx_rev_opp_outlet ON revenue_opportunities(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_rev_opp_product ON revenue_opportunities(product_id);
+CREATE INDEX IF NOT EXISTS idx_rev_opp_cat ON revenue_opportunities(category);
+CREATE INDEX IF NOT EXISTS idx_rev_opp_status ON revenue_opportunities(status);
+
+CREATE TABLE IF NOT EXISTS revenue_scenario_evaluations (
+    id SERIAL PRIMARY KEY,
+    scenario_uid VARCHAR(64) NOT NULL UNIQUE,
+    idempotency_key VARCHAR(120) UNIQUE,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    scenario_type VARCHAR(40) NOT NULL,
+    scenario_name VARCHAR(120) NOT NULL,
+    scenario_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    baseline_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    assumptions_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    simulated_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    sensitivity_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    margin_basis VARCHAR(40) NOT NULL DEFAULT 'unavailable',
+    uncertainty_note TEXT NOT NULL,
+    is_simulation_only BOOLEAN NOT NULL DEFAULT TRUE,
+    linked_scenario_simulation_id INTEGER REFERENCES scenario_simulations(id) ON DELETE SET NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rev_scen_uid ON revenue_scenario_evaluations(scenario_uid);
+CREATE INDEX IF NOT EXISTS idx_rev_scen_idem ON revenue_scenario_evaluations(idempotency_key);
+CREATE INDEX IF NOT EXISTS idx_rev_scen_outlet ON revenue_scenario_evaluations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_rev_scen_type ON revenue_scenario_evaluations(scenario_type);
+CREATE INDEX IF NOT EXISTS idx_rev_scen_created ON revenue_scenario_evaluations(created_at);
+
+-- Module 8.5: Explainable Business Decision Intelligence (133 -> 136)
+CREATE TABLE IF NOT EXISTS decision_explanations (
+    id SERIAL PRIMARY KEY,
+    explanation_uid VARCHAR(64) NOT NULL UNIQUE,
+    source_module VARCHAR(50) NOT NULL,
+    source_entity VARCHAR(60) NOT NULL,
+    source_record_id INTEGER NOT NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    domain VARCHAR(40) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    category VARCHAR(60) NOT NULL,
+    priority VARCHAR(20) NOT NULL DEFAULT 'medium',
+    status VARCHAR(30) NOT NULL DEFAULT 'ACTIVE',
+    coverage_status VARCHAR(30) NOT NULL DEFAULT 'SUPPORTED',
+    current_version INTEGER NOT NULL DEFAULT 1,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    confidence_methodology_version VARCHAR(20) NOT NULL DEFAULT 'conf_v1.0',
+    decision_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    reasoning_chain_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    assumptions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    limitations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    confidence_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    alternatives_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    risk_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    quality_evaluation_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    approval_requirements_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    strategic_planning_run_id INTEGER REFERENCES strategic_planning_runs(id) ON DELETE SET NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_dec_expl_source UNIQUE (source_module, source_entity, source_record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_uid ON decision_explanations(explanation_uid);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_source ON decision_explanations(source_module, source_entity, source_record_id);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_outlet ON decision_explanations(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_domain ON decision_explanations(domain);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_status ON decision_explanations(status);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_coverage ON decision_explanations(coverage_status);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_created ON decision_explanations(created_at);
+
+CREATE TABLE IF NOT EXISTS decision_explanation_versions (
+    id SERIAL PRIMARY KEY,
+    version_uid VARCHAR(64) NOT NULL UNIQUE,
+    explanation_id INTEGER NOT NULL REFERENCES decision_explanations(id) ON DELETE CASCADE,
+    version_number INTEGER NOT NULL,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    change_reason TEXT NOT NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_dec_expl_ver_num UNIQUE (explanation_id, version_number)
+);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_ver_uid ON decision_explanation_versions(version_uid);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_ver_expl ON decision_explanation_versions(explanation_id);
+
+CREATE TABLE IF NOT EXISTS decision_explanation_outcomes (
+    id SERIAL PRIMARY KEY,
+    outcome_uid VARCHAR(64) NOT NULL UNIQUE,
+    explanation_id INTEGER NOT NULL REFERENCES decision_explanations(id) ON DELETE CASCADE,
+    explanation_version INTEGER NOT NULL,
+    decision_status VARCHAR(30) NOT NULL,
+    previous_status VARCHAR(30),
+    actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_role VARCHAR(40) NOT NULL,
+    actor_email VARCHAR(255) NOT NULL,
+    reason TEXT,
+    approval_request_id INTEGER REFERENCES approval_requests(id) ON DELETE SET NULL,
+    execution_ref VARCHAR(120),
+    outcome_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    idempotency_key VARCHAR(120) UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_out_uid ON decision_explanation_outcomes(outcome_uid);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_out_expl ON decision_explanation_outcomes(explanation_id);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_out_status ON decision_explanation_outcomes(decision_status);
+CREATE INDEX IF NOT EXISTS idx_dec_expl_out_idem ON decision_explanation_outcomes(idempotency_key);
+
+-- Module 8.6: Enterprise Optimization Governance & Evaluation (136 -> 140)
+CREATE TABLE IF NOT EXISTS enterprise_governance_policies (
+    id SERIAL PRIMARY KEY,
+    policy_key VARCHAR(80) NOT NULL UNIQUE,
+    name VARCHAR(180) NOT NULL,
+    category VARCHAR(40) NOT NULL,
+    description TEXT NOT NULL,
+    current_version INTEGER NOT NULL DEFAULT 1,
+    thresholds_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    severity VARCHAR(20) NOT NULL DEFAULT 'high',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_blocking BOOLEAN NOT NULL DEFAULT FALSE,
+    source_reference VARCHAR(120),
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_egp_key ON enterprise_governance_policies(policy_key);
+CREATE INDEX IF NOT EXISTS idx_egp_category ON enterprise_governance_policies(category);
+CREATE INDEX IF NOT EXISTS idx_egp_active ON enterprise_governance_policies(is_active);
+
+CREATE TABLE IF NOT EXISTS enterprise_policy_versions (
+    id SERIAL PRIMARY KEY,
+    version_uid VARCHAR(64) NOT NULL UNIQUE,
+    policy_id INTEGER NOT NULL REFERENCES enterprise_governance_policies(id) ON DELETE CASCADE,
+    version_number INTEGER NOT NULL,
+    thresholds_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    change_reason TEXT NOT NULL,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_egpv_policy_ver UNIQUE (policy_id, version_number)
+);
+CREATE INDEX IF NOT EXISTS idx_egpv_uid ON enterprise_policy_versions(version_uid);
+CREATE INDEX IF NOT EXISTS idx_egpv_policy ON enterprise_policy_versions(policy_id);
+
+CREATE TABLE IF NOT EXISTS enterprise_governance_runs (
+    id SERIAL PRIMARY KEY,
+    run_uid VARCHAR(64) NOT NULL UNIQUE,
+    idempotency_key VARCHAR(120) UNIQUE,
+    title VARCHAR(200) NOT NULL,
+    scope_type VARCHAR(30) NOT NULL,
+    region VARCHAR(50),
+    outlet_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    methodology_version VARCHAR(20) NOT NULL DEFAULT 'v1.0',
+    status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+    policy_results_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    policy_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    scorecard_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    monitoring_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    limitations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_egr_uid ON enterprise_governance_runs(run_uid);
+CREATE INDEX IF NOT EXISTS idx_egr_idem ON enterprise_governance_runs(idempotency_key);
+CREATE INDEX IF NOT EXISTS idx_egr_scope_time ON enterprise_governance_runs(scope_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_egr_region ON enterprise_governance_runs(region);
+CREATE INDEX IF NOT EXISTS idx_egr_created ON enterprise_governance_runs(created_at);
+
+CREATE TABLE IF NOT EXISTS enterprise_governance_issues (
+    id SERIAL PRIMARY KEY,
+    issue_uid VARCHAR(64) NOT NULL UNIQUE,
+    dedup_key VARCHAR(180) NOT NULL UNIQUE,
+    governance_run_id INTEGER REFERENCES enterprise_governance_runs(id) ON DELETE SET NULL,
+    outlet_id INTEGER REFERENCES outlets(id) ON DELETE SET NULL,
+    category VARCHAR(50) NOT NULL,
+    severity VARCHAR(20) NOT NULL DEFAULT 'high',
+    source_module VARCHAR(50) NOT NULL,
+    source_entity VARCHAR(60) NOT NULL,
+    source_record_id INTEGER,
+    title VARCHAR(240) NOT NULL,
+    description TEXT NOT NULL,
+    evidence_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    remediation TEXT NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'OPEN',
+    history_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    resolved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_egi_uid ON enterprise_governance_issues(issue_uid);
+CREATE INDEX IF NOT EXISTS idx_egi_dedup ON enterprise_governance_issues(dedup_key);
+CREATE INDEX IF NOT EXISTS idx_egi_run ON enterprise_governance_issues(governance_run_id);
+CREATE INDEX IF NOT EXISTS idx_egi_outlet ON enterprise_governance_issues(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_egi_cat ON enterprise_governance_issues(category);
+CREATE INDEX IF NOT EXISTS idx_egi_sev ON enterprise_governance_issues(severity);
+CREATE INDEX IF NOT EXISTS idx_egi_status ON enterprise_governance_issues(status);

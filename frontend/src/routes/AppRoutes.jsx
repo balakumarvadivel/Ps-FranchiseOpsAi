@@ -30,6 +30,12 @@ const IntegrationCenter = lazy(() => import("../pages/integrations/IntegrationCe
 const OperationsCenter = lazy(() => import("../pages/operations/OperationsCenter"));
 const PredictiveCenter = lazy(() => import("../pages/predictive/PredictiveCenter"));
 const OrchestrationCenter = lazy(() => import("../pages/orchestration/OrchestrationCenter"));
+const CrossOutletCenter = lazy(() => import("../pages/benchmarking/CrossOutletCenter"));
+const PredictiveOptimizationCenter = lazy(() => import("../pages/optimization/PredictiveOptimizationCenter"));
+const StrategicPlanningCenter = lazy(() => import("../pages/strategic-planning/StrategicPlanningCenter"));
+const RevenueIntelligenceCenter = lazy(() => import("../pages/revenue-intelligence/RevenueIntelligenceCenter"));
+const DecisionIntelligenceCenter = lazy(() => import("../pages/decision-intelligence/DecisionIntelligenceCenter"));
+const EnterpriseGovernanceCenter = lazy(() => import("../pages/enterprise-governance/EnterpriseGovernanceCenter"));
 const NotFound = lazy(() => import("../pages/NotFound"));
 
 function PageFallback() {
@@ -70,6 +76,12 @@ export function AppRoutes() {
           <Route path="operations" element={<OperationsCenter />} />
           <Route path="predictive" element={<PredictiveCenter />} />
           <Route path="orchestration" element={<OrchestrationCenter />} />
+          <Route path="benchmarking" element={<CrossOutletCenter />} />
+          <Route path="optimization" element={<PredictiveOptimizationCenter />} />
+          <Route path="strategic-planning" element={<StrategicPlanningCenter />} />
+          <Route path="revenue-intelligence" element={<RevenueIntelligenceCenter />} />
+          <Route path="decision-intelligence" element={<DecisionIntelligenceCenter />} />
+          <Route path="enterprise-governance" element={<EnterpriseGovernanceCenter />} />
           <Route path="data-validation" element={<DataValidation />} />
           <Route path="outlets" element={<OutletAgent />} />
           <Route path="inventory" element={<InventoryAgent />} />

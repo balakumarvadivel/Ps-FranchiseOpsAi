@@ -97,7 +97,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --no-cache-dir -r requirements.txt "redis>=5.0.0" websockets
-      - name: Apply schema.sql & check Phase 4.4 / 4.7 / 4.8 / 4.9 / M5 / 7.1-7.6 migration idempotency + rollback drill
+      - name: Apply schema.sql & check Phase 4.4 / 4.7 / 4.8 / 4.9 / M5 / 7.1-7.6 / 8.1..8.6 migration idempotency + rollback drill
         env:
           PGPASSWORD: ci_ephemeral_password
           MIG_DRILL_URL: postgresql://ci_user:ci_ephemeral_password@127.0.0.1:5432/franchiseops_mig_drill
@@ -135,91 +135,126 @@ jobs:
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_5_risk_autonomy.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_6_agent_governance.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_6_agent_governance.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_1_cross_outlet_benchmarking.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_1_cross_outlet_benchmarking.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_2_predictive_optimization.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_2_predictive_optimization.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_3_strategic_planning.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_3_strategic_planning.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_4_revenue_profitability.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_4_revenue_profitability.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_5_explainable_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_5_explainable_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_6_enterprise_governance.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_ci -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_6_enterprise_governance.sql
           createdb -h 127.0.0.1 -U ci_user franchiseops_mig_drill
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/schema.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 4.7 idempotency & rollback drill (121 -> 121 -> 113 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 4.7 idempotency & rollback drill (140 -> 140 -> 132 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS connector_delivery_attempts, connector_events, connector_sync_checkpoints, connector_sync_runs, connector_health_checks, connector_configuration_versions, connector_credential_references, integration_connectors;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "113"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "132"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_7_integrations.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 4.8 idempotency & rollback drill (reverse FK order: drop Phase 7.5 dependents first; 121 -> 117 -> 107 -> 117 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 4.8 idempotency & rollback drill (reverse FK order: drop Phase 7.5 dependents first; 140 -> 136 -> 126 -> 136 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS execution_risk_audit_events, autonomy_policy_versions, execution_decisions, risk_assessments;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "117"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "136"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS llm_call_ledger, autonomy_emergency_switches, autonomy_policies, recommendation_outcomes, decision_reports, investigation_conflicts, investigation_evidence, agent_findings, investigation_tasks, agent_investigations;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "107"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "126"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_8_intelligence.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "117"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "136"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_5_risk_autonomy.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 4.9 idempotency & rollback drill (121 -> 121 -> 117 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 4.9 idempotency & rollback drill (140 -> 140 -> 136 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS recovery_attempts, circuit_breaker_states, operational_incidents, operational_telemetry_events;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "117"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "136"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase4_9_operations.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Module 5 (Phases 5.1-5.6) idempotency & rollback drill (121 -> 121 -> 101 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Module 5 (Phases 5.1-5.6) idempotency & rollback drill (reverse FK order: drop M8.4 dependent first; 140 -> 137 -> 117 -> 137 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_1_predictive_foundation.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_2_sales_forecasting.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_3_inventory_demand.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_4_forecast_governance.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_5_prescriptive_intelligence.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_6_outcome_intelligence.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS revenue_scenario_evaluations, revenue_opportunities, revenue_analysis_runs;"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "137"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS prescriptive_impact_assessments, prescriptive_outcome_observations, prescriptive_outcomes, recommendation_feedback, scenario_simulations, prescriptive_recommendations, forecast_drift_events, forecast_governance_decisions, forecast_actual_evaluations, inventory_risk_assessments, inventory_demand_forecast_points, inventory_demand_forecast_runs, sales_forecast_model_results, sales_forecast_points, sales_forecast_runs, predictive_model_evaluations, predictive_data_quality_reports, predictive_dataset_versions, predictive_datasets, predictive_feature_definitions;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "101"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "117"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_1_predictive_foundation.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_2_sales_forecasting.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_3_inventory_demand.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_4_forecast_governance.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_5_prescriptive_intelligence.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase5_6_outcome_intelligence.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 7.3 idempotency & rollback drill (reverse FK order: drop Phase 7.4 dependents first; 121 -> 116 -> 110 -> 116 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "137"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_4_revenue_profitability.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 7.3 idempotency & rollback drill (reverse FK order: drop Phase 7.4 dependents first; 140 -> 135 -> 129 -> 135 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_3_agent_collaboration.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_3_agent_collaboration.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS agent_learning_audit_events, agent_learning_profiles, agent_learning_evaluations, agent_learning_outcomes, agent_learning_feedback;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "116"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "135"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS agent_collaborative_findings, agent_collaboration_messages, agent_delegations, agent_shared_contexts, agent_delegation_policies, agent_collaborations;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "110"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "129"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_3_agent_collaboration.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "116"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "135"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_4_adaptive_learning.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 7.4 idempotency & rollback drill (121 -> 121 -> 116 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 7.4 idempotency & rollback drill (140 -> 140 -> 135 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_4_adaptive_learning.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_4_adaptive_learning.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS agent_learning_audit_events, agent_learning_profiles, agent_learning_evaluations, agent_learning_outcomes, agent_learning_feedback;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "116"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "135"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_4_adaptive_learning.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 7.5 idempotency & rollback drill (121 -> 121 -> 117 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 7.5 idempotency & rollback drill (140 -> 140 -> 136 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_5_risk_autonomy.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_5_risk_autonomy.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS execution_risk_audit_events, autonomy_policy_versions, execution_decisions, risk_assessments;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "117"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "136"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_5_risk_autonomy.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 7.6 idempotency & rollback drill (121 -> 121 -> 116 -> 121)
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 7.6 idempotency & rollback drill (140 -> 140 -> 135 -> 140)
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_6_agent_governance.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_6_agent_governance.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS agent_governance_audit_events, agent_governance_requests, agent_governance_states, agent_evaluation_results, agent_evaluation_runs;"
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "116"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "135"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_6_agent_governance.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Module 8.1..8.6 idempotency & rollback drill (drop M8.6..M8.1 reverse FK order; 140 -> 136 -> 121 -> 140)
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_6_enterprise_governance.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_6_enterprise_governance.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS enterprise_governance_issues, enterprise_governance_runs, enterprise_policy_versions, enterprise_governance_policies;"
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "136"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS decision_explanation_outcomes, decision_explanation_versions, decision_explanations;"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS revenue_scenario_evaluations, revenue_opportunities, revenue_analysis_runs;"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS strategic_plans, strategic_planning_conflicts, strategic_agent_contributions, strategic_planning_runs;"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS business_optimization_runs;"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS benchmark_findings, benchmark_outlet_scores, benchmark_runs, benchmark_profiles;"
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
-          # Phase 7.1 + 7.2 + 7.3 + 7.4 + 7.5 + 7.6 combined rollback drill (121 -> 91 -> 121)
-          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS agent_governance_audit_events, agent_governance_requests, agent_governance_states, agent_evaluation_results, agent_evaluation_runs, execution_risk_audit_events, autonomy_policy_versions, execution_decisions, risk_assessments, agent_learning_audit_events, agent_learning_profiles, agent_learning_evaluations, agent_learning_outcomes, agent_learning_feedback, agent_collaborative_findings, agent_collaboration_messages, agent_delegations, agent_shared_contexts, agent_delegation_policies, agent_collaborations, orchestration_action_proposals, orchestration_reanalysis_requests, orchestration_conflict_resolutions, orchestration_state_transitions, orchestration_conflicts, orchestration_results, orchestration_agent_executions, orchestration_task_dependencies, orchestration_tasks, orchestration_runs;"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_1_cross_outlet_benchmarking.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_2_predictive_optimization.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_3_strategic_planning.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_4_revenue_profitability.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_5_explainable_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_6_enterprise_governance.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
+          # Phase 7.1..7.6 + 8.1..8.6 combined rollback drill (140 -> 91 -> 140)
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS enterprise_governance_issues, enterprise_governance_runs, enterprise_policy_versions, enterprise_governance_policies, decision_explanation_outcomes, decision_explanation_versions, decision_explanations, revenue_scenario_evaluations, revenue_opportunities, revenue_analysis_runs, strategic_plans, strategic_planning_conflicts, strategic_agent_contributions, strategic_planning_runs, business_optimization_runs, benchmark_findings, benchmark_outlet_scores, benchmark_runs, benchmark_profiles, agent_governance_audit_events, agent_governance_requests, agent_governance_states, agent_evaluation_results, agent_evaluation_runs, execution_risk_audit_events, autonomy_policy_versions, execution_decisions, risk_assessments, agent_learning_audit_events, agent_learning_profiles, agent_learning_evaluations, agent_learning_outcomes, agent_learning_feedback, agent_collaborative_findings, agent_collaboration_messages, agent_delegations, agent_shared_contexts, agent_delegation_policies, agent_collaborations, orchestration_action_proposals, orchestration_reanalysis_requests, orchestration_conflict_resolutions, orchestration_state_transitions, orchestration_conflicts, orchestration_results, orchestration_agent_executions, orchestration_task_dependencies, orchestration_tasks, orchestration_runs;"
           test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "91"
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_1_orchestration.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_2_human_resolution.sql
@@ -227,7 +262,13 @@ jobs:
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_4_adaptive_learning.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_5_risk_autonomy.sql
           psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase7_6_agent_governance.sql
-          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_1_cross_outlet_benchmarking.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_2_predictive_optimization.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_3_strategic_planning.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_4_revenue_profitability.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_5_explainable_intelligence.sql
+          psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -v ON_ERROR_STOP=1 -f ../database/migrations/phase8_6_enterprise_governance.sql
+          test "$(psql -h 127.0.0.1 -U ci_user -d franchiseops_mig_drill -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
           python -c "
           import os
           from sqlalchemy import create_engine, inspect
@@ -236,10 +277,10 @@ jobs:
           eng = create_engine(os.environ['MIG_DRILL_URL'])
           schema_t = set(inspect(eng).get_table_names(schema='public'))
           orm_t = set(Base.metadata.tables.keys())
-          assert len(schema_t) == 121 and len(orm_t) == 121, (len(schema_t), len(orm_t))
+          assert len(schema_t) == 140 and len(orm_t) == 140, (len(schema_t), len(orm_t))
           assert schema_t == orm_t, (sorted(schema_t - orm_t), sorted(orm_t - schema_t))
           eng.dispose()
-          print('PG_MIGRATION_PARITY_OK=121')
+          print('PG_MIGRATION_PARITY_OK=140')
           "
       - name: Run full PostgreSQL 18 pytest suite
         env:
@@ -339,7 +380,7 @@ jobs:
       - run: pip install --no-cache-dir -r backend/requirements.txt playwright
       - run: playwright install --with-deps chromium
       - run: npm ci --prefix frontend
-      - name: Apply schema & run Phase 4.5, 4.7, 4.9, 5.5, 5.6, 6.1.1 & 7.1-7.6 E2E suites (isolated DBs)
+      - name: Apply schema & run Phase 4.5, 4.7, 4.9, 5.5, 5.6, 6.1.1, 7.1-7.6, 8.1..8.6 E2E suites (isolated DBs)
         env:
           PGPASSWORD: ci_ephemeral_password
           SECRET_KEY: ci-ephemeral-secret-key-not-for-production-use-32c
@@ -387,7 +428,7 @@ jobs:
               createdb -h 127.0.0.1 -U ci_user "$db_name"
             fi
             psql -h 127.0.0.1 -U ci_user -d "$db_name" -v ON_ERROR_STOP=1 -f database/schema.sql
-            test "$(psql -h 127.0.0.1 -U ci_user -d "$db_name" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "121"
+            test "$(psql -h 127.0.0.1 -U ci_user -d "$db_name" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" = "140"
             (cd backend && DATABASE_URL="$db_url" python -m uvicorn app.main:app --host 127.0.0.1 --port 8012 --log-level warning) &
             BE_PID=$!
             local be_ready=0
@@ -421,3 +462,9 @@ jobs:
           run_e2e_suite "Phase 7.4 Adaptive Learning" "franchiseops_e2e_p74" "backend/tests/e2e_browser_phase7_4_learning.py"
           run_e2e_suite "Phase 7.5 Risk & Autonomy" "franchiseops_e2e_p75" "backend/tests/e2e_browser_phase7_5_autonomy.py"
           run_e2e_suite "Phase 7.6 Performance & Governance" "franchiseops_e2e_p76" "backend/tests/e2e_browser_phase7_6_governance.py"
+          run_e2e_suite "Phase 8.1 Cross-Outlet Benchmarking" "franchiseops_e2e_p81" "backend/tests/e2e_browser_phase8_1_benchmarking.py"
+          run_e2e_suite "Phase 8.2 Predictive Optimization" "franchiseops_e2e_p82" "backend/tests/e2e_browser_phase8_2_optimization.py"
+          run_e2e_suite "Phase 8.3 Strategic Planning" "franchiseops_e2e_p83" "backend/tests/e2e_browser_phase8_3_strategic_planning.py"
+          run_e2e_suite "Phase 8.4 Revenue Intelligence" "franchiseops_e2e_p84" "backend/tests/e2e_browser_phase8_4_revenue_intelligence.py"
+          run_e2e_suite "Phase 8.5 Decision Intelligence" "franchiseops_e2e_p85" "backend/tests/e2e_browser_phase8_5_decision_intelligence.py"
+          run_e2e_suite "Phase 8.6 Enterprise Governance" "franchiseops_e2e_p86" "backend/tests/e2e_browser_phase8_6_enterprise_governance.py"

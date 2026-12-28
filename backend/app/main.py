@@ -18,7 +18,7 @@ from app.routers import (
     auth, outlets, sales, inventory, ai_insights,
     staff, marketing, audit, alerts, recommendations, reports, data_validation,
     users, search, permissions, agents, audit_trail, workflows, approvals, actions,
-    integrations, intelligence, operations, predictive, orchestration, collaboration, learning, risk_autonomy, governance_eval,
+    integrations, intelligence, operations, predictive, orchestration, collaboration, learning, risk_autonomy, governance_eval, benchmarking, optimization, strategic_planning, revenue_intelligence, decision_intelligence, enterprise_governance,
 )
 from app.services.realtime import broker
 from app.services.scheduler import get_scheduler_status, start_scheduler, stop_scheduler
@@ -92,6 +92,12 @@ app.include_router(collaboration.router)
 app.include_router(learning.router)
 app.include_router(risk_autonomy.router)
 app.include_router(governance_eval.router)
+app.include_router(benchmarking.router)
+app.include_router(optimization.router)
+app.include_router(strategic_planning.router)
+app.include_router(revenue_intelligence.router)
+app.include_router(decision_intelligence.router)
+app.include_router(enterprise_governance.router)
 
 
 @app.get("/", tags=["Health"])

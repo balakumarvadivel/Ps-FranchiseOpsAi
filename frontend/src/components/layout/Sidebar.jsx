@@ -1,7 +1,7 @@
 import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard, Store, Boxes, Users, Megaphone, ShieldCheck, Brain,
-  Lightbulb, FileBarChart, Settings, Sparkles, X, Zap, UploadCloud, UserCog, Bot, CheckSquare, PlayCircle, GitBranch, ScrollText, Plug, Activity, Database, Network,
+  Lightbulb, FileBarChart, Settings, Sparkles, X, Zap, UploadCloud, UserCog, Bot, CheckSquare, PlayCircle, GitBranch, ScrollText, Plug, Activity, Database, Network, GitCompare, Sliders, Compass, DollarSign, Eye, ShieldAlert,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 
@@ -17,6 +17,12 @@ const baseNavItems = [
   { to: "/app/operations", label: "Operations Center", icon: Activity },
   { to: "/app/predictive", label: "Predictive Data", icon: Database },
   { to: "/app/orchestration", label: "Orchestration", icon: Network },
+  { to: "/app/benchmarking", label: "Cross-Outlet Intel", icon: GitCompare },
+  { to: "/app/optimization", label: "Predictive Optimize", icon: Sliders },
+  { to: "/app/strategic-planning", label: "Strategic Planning", icon: Compass },
+  { to: "/app/revenue-intelligence", label: "Revenue Intel", icon: DollarSign },
+  { to: "/app/decision-intelligence", label: "Decision Explain", icon: Eye },
+  { to: "/app/enterprise-governance", label: "Enterprise Gov", icon: ShieldAlert },
   { to: "/app/data-validation", label: "Data Validation", icon: UploadCloud },
   { to: "/app/outlets", label: "Outlet Performance Agent", icon: Store },
   { to: "/app/inventory", label: "Inventory Agent", icon: Boxes },
